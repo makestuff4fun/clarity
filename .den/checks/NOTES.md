@@ -513,3 +513,37 @@ check_update_progress.sh, which runs check_self_update.sh and check_favorites.sh
 - **More tile:** unchanged title and icon; its description now shows the same status.
 - **One check:** a tap anywhere while a download is active opens the progress popup (as before); while a
   check runs it does nothing; the start check skips while either runs.
+
+# clarity-purple-icon (2026-12-05): what `check_purple_icon.sh` pins
+
+Brian: "change the app icon to the purple icon used in the about page." The launcher icon is now the
+purple lightbulb (arrow, $) from `budget/assets/icon/icon.png`, as an adaptive icon. 5.7.1+423,
+unreleased. Run: `bash .den/checks/check_purple_icon.sh` (builds a debug APK).
+
+## Pins (`purple_icon.py`)
+
+- **fg** `drawable-nodpi/ic_launcher_fg.png`: corners alpha <= 8; no sample (alpha > 32) outside the
+  66/108 dp safe circle (radius 132 at 432 px); the centre opaque; at most 20% of its opaque pixels
+  purple (the bulb is pale glass and navy line, so a baked-in background fails).
+- **bg** `ic_launcher_bg.png`: alpha 255 everywhere, no pixel with every channel > 200, >= 90% of it
+  hue 250-290 (saturation > 0.2).
+- **mono** exists, with an opaque silhouette on transparency.
+- `mipmap-anydpi-v26/ic_launcher{,_round}.xml` point background/foreground/monochrome at the three layers.
+- Legacy `mipmap-{m,h,xh,xxh,xxx}dpi/ic_launcher{,_round}.png` are 48/72/96/144/192 px and >= 40% purple.
+- The debug APK's `drawable/ic_launcher_{fg,bg,mono}` files equal the tree's bytes.
+
+## Choices
+
+- **Generator:** `budget/tool/make_launcher_icon.py` (rerun from `budget/`). The bulb is cut from the
+  1024 px source by colour: every background pixel is purple (red > green) and every bulb pixel has
+  green >= red; largest blob, holes filled, 110 px source border ignored (the rounded-square rim).
+  The background is a least-squares fit (quadratic + three gaussian glows round the bulb) to the purple
+  pixels, held constant past the fitted disc, so it is full bleed with no white corners.
+- **mono** is the bulb's dark line work (outline, arrow, $, screw base), not a filled blob, so a themed
+  icon still reads as the bulb with its arrow.
+- `icon-adaptive-foreground.png` is not used (it is the whole square icon, white corners).
+
+## Retired by this change
+
+`check_app_icon.sh` / `app_icon.py` pin the OLD sprout icon's bytes from hanquest-images and now FAIL
+by design. They are protected, so this task left them; the managing agent should retire them.
