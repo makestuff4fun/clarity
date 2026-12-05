@@ -1,0 +1,57 @@
+title: "Clarity: the launcher icon becomes the purple lightbulb shown on the About page, as a clean adaptive icon"
+priority: 12
+model: opus
+provider: claude-main
+runaway: {minutes: 120}
+needs: []
+context: [budget/assets/icon/icon.png, budget/assets/icon/icon-small.png, budget/assets/icon/icon-source-480.png, budget/assets/icon/icon-adaptive-foreground.png,
+          budget/lib/pages/aboutPage.dart, budget/android/app/src/main/AndroidManifest.xml, budget/pubspec.yaml,
+          .den/tasks/app-icon.yaml, .den/checks/check_app_icon.sh, .den/checks/app_icon.py, .den/checks/flutter_common.sh, .den/checks/NOTES.md]
+protected: [.den/tasks/**, .den/project.yaml, .den/setup.sh, .den/checks/check_release_r1.sh, .den/checks/check_self_update.sh,
+            .den/checks/check_app_sync.sh, .den/checks/check_startup.sh, .den/checks/check_server.py, .den/checks/check_money_summary.py,
+            .den/checks/check_app_icon.sh, .den/checks/app_icon.py, server/**]
+done_when: bash .den/checks/check_purple_icon.sh
+do: |
+  THE JOB
+  Today the launcher icon is the green sprout on coins on a blue background, installed by the app-icon task
+  from hanquest-images icons/app/clarity (res/drawable-nodpi/ic_launcher_{fg,bg,mono}.png, adaptive XML in
+  mipmap-anydpi-v26, legacy mipmaps). The About page shows a different icon: the purple lightbulb with an
+  up-arrow and a $ (budget/assets/icon/icon-small.png; icon.png is the 1024 px version). Brian wants the
+  launcher icon to be that purple lightbulb.
+  Make it a proper Android adaptive icon, keeping the same structure the app-icon task set up:
+  - ic_launcher_fg.png: the lightbulb (with arrow and $) on a TRANSPARENT background, sized and centred to sit
+    inside the adaptive-icon safe zone (the inner 66 of 108 dp) so no launcher mask clips it.
+  - ic_launcher_bg.png: the purple background, full bleed, no rounded corners and no white anywhere. Reproduce
+    the source's purple gradient and glow behind the bulb.
+  - ic_launcher_mono.png: a single-colour silhouette of the bulb for Android themed icons.
+  - Regenerate the legacy mipmap-{m,h,xh,xxh,xxx}dpi ic_launcher.png and ic_launcher_round.png (48 to 192 px)
+    from the layers.
+  Derive the layers from budget/assets/icon/icon.png (1024 px) or icon-source-480.png, whichever separates the
+  bulb from its background more cleanly. Beware: the old icon-adaptive-foreground.png is the whole square icon
+  with white corners on black. That was exactly the bug Brian complained about on 2026-10-14 ("poor masking
+  and purple background but white square corners"), so do NOT use it as the foreground. Write the layer
+  generator as a script under budget/tool/ so it can be rerun.
+  Bump the build number (+1) in budget/pubspec.yaml. Do NOT publish: the managing agent runs bin/release.
+
+  THE WHY
+  Brian, 2026-12-05: "change the app icon to the purple icon used in the about page." He prefers the purple
+  lightbulb, and the launcher should match what the app shows about itself.
+
+  GUARDRAILS
+  - Leave the About page and the assets/icon files as they are. Do not re-add flutter_launcher_icons (running it
+    brings the white corners back).
+  - .den/checks/check_app_icon.sh and app_icon.py are protected and check the OLD sprout icon's bytes, so they
+    will fail after this change. That is expected. Do not edit them. Say so in NOTES.md and in your report, so
+    the managing agent can retire them.
+  - Do not touch server/, signing or release.env. One Flutter/Gradle build at a time. Never feed a script through
+    a heredoc: write it to a file. Stage files by name.
+
+  DONE MEANS
+  - `bash .den/checks/check_purple_icon.sh` (yours to write; it must fail on today's tree) exits 0. It checks:
+    the fg layer has transparent corners and the opaque bulb inside the safe zone; the bg layer is fully opaque
+    with purple dominant (hue roughly 250-290) and no near-white pixels; the mono layer exists; the adaptive XML
+    points at the three layers; every legacy mipmap is the right size and purple-dominant; a debug APK built by
+    the check contains the new layers byte for byte. Add it to .den/checks/NOTES.md.
+  - Put a 512 px preview of the composed icon under a circle mask and a squircle mask at
+    /tmp/clarity-purple-icon-preview.png, and name it in your report.
+  - Report in 3 bullets: how the bulb was separated, what the preview shows, and the old checks that now fail.
