@@ -39,7 +39,10 @@ rm -f "$OUT/clarity-5.8.0.apk"
 bin/release --dry-run --out "$OUT" >"$T/release.log" 2>&1 || die "bin/release --dry-run failed: $(tail -20 "$T/release.log")"
 APK="$OUT/clarity-5.8.0.apk"
 [ -f "$APK" ] || die "no release APK at $APK: $(tail -10 "$T/release.log")"
-unzip -l "$APK" | grep -q 'lib/arm64-v8a/libsqlite3.so' || die "the release APK does not bundle lib/arm64-v8a/libsqlite3.so"
-"$BT/aapt2" dump badging "$APK" 2>/dev/null | grep -q "versionName='5.8.0'" || die "the release APK is not versionName 5.8.0"
+# Captured first: `unzip -l | grep -q` under pipefail fails when grep exits early (SIGPIPE).
+LIST=$(unzip -l "$APK")
+grep -q 'lib/arm64-v8a/libsqlite3.so' <<<"$LIST" || die "the release APK does not bundle lib/arm64-v8a/libsqlite3.so"
+BADGE=$("$BT/aapt2" dump badging "$APK" 2>/dev/null || true)
+grep -q "versionName='5.8.0'" <<<"$BADGE" || die "the release APK is not versionName 5.8.0"
 echo "APK: $APK"
 echo "phone-sync: ok"
