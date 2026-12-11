@@ -1,0 +1,25 @@
+title: "clarity: commit the pinned store API, docs/store-api.md, byte for byte"
+priority: 20
+model: sonnet
+provider: claude-main
+runaway: {minutes: 20}
+needs: []
+context: [server/clarity_server/app.py]
+protected: [.den/**, server/**, budget/**]
+done_when: test "$(sha256sum docs/store-api.md | cut -c1-64)" = "3ede76be83bfa9f404426cc3d867f115e4fdfcec48d6a8dbe0fa1934b76190f0"
+do: |
+  THE JOB
+  Copy /home/bairui/.local/state/den-fleet/subjects/s-clarity-1b03f9/store-api.md byte for byte to docs/store-api.md
+  (cp, do not retype it or reformat it), and commit it alone with the message
+  "docs/store-api.md: pin the clarity-store API (joint j-d3d2543f55f0)". Change nothing else.
+
+  THE WHY
+  The clarity agent wrote the store API that four agents build to (Brian said go on 2026-12-10). It has to sit in the
+  repo at a fixed sha. Agents never edit the checkout themselves, so this task places it.
+
+  GUARDRAILS
+  Do not edit the file's content. If you see a mistake in it, say so in your report, but do not fix it. Stage the
+  one file by name.
+
+  DONE MEANS
+  docs/store-api.md is committed, and its sha256 is 3ede76be83bfa9f404426cc3d867f115e4fdfcec48d6a8dbe0fa1934b76190f0. Report the commit sha.
