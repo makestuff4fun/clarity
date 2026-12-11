@@ -635,3 +635,40 @@ Each write follows the pin's rules (fields, refs, UUID v4 keys, idempotent add, 
 - No real Clarity app has merged a published snapshot. The format is checked only against the DDL.
 - `--newest-backup` is exercised only on its error path (no stored backups in the fake home).
 - The real `tunnel-bear` rsync is not exercised; a local directory stands in for the remote.
+
+# store-api (`check_store_api.sh`, 2026-12-11)
+
+The HTTP half of the clarity-store: `server/clarity_server/store_api.py` mounts every route of
+`docs/store-api.md` at `/api/v2/store/` (from `app.create_app`), and `store_schema.json` beside it is a
+JSON Schema (draft 2020-12) of every answer shape; `x-routes` maps "METHOD path" to its `$defs` name.
+Run: `bash .den/checks/check_store_api.sh` (about 30 s). It runs `check_store_api.py`, then
+`server/bin/check`. Every row is made up; the check starts the real server with no store.db, seeds one
+with `clarity store seed --from`, and pairs three devices: `den` (store,store-edit), `reader` (store),
+`phone` (backup).
+
+What it pins:
+- Every route answers 2xx at least once, and every 2xx answer validates against its `$defs` entry.
+  Every error validates against `error` (`errorWithCurrent` for 409 stale/exists, `errorInUse` for
+  409 in_use). Every answer, errors and 404s included, has `Cache-Control: no-store`.
+- Every route: no token -> 401 `unauthorized` (store_api maps app.py's no_token/bad_token/locked_out to
+  the pin's one code), a backup-only token -> 403 `missing_scope`, store-only: GETs 200, POST/DELETE 403.
+- Each of the pin's 15 (status, code) pairs is hit, and no other code appears.
+- `changes?wait=20` is still waiting after 0.5 s and answers within 1 s of an edit, with the edit's
+  `by` (X-Clarity-Actor). 16 waiters sleep; the 17th answers at once (as wait=0); one edit wakes all
+  16. store_api.py may not contain `time.sleep`/`asyncio.sleep` (no polling).
+- A 65 KiB body is 413 `too_large` on add and edit.
+
+Choices (where the pin is silent):
+- A bad `X-Clarity-Actor` is 400 `bad_field`, on every route. Without it, `by` is the device's name.
+- `since` and `wait` are optional (default 0). A missing or non-integer `seen` on DELETE is `bad_query`.
+- Malformed `month/{YYYY-MM}` is 400 `bad_query` (store.py's), not `bad_id`. A conflict id must match the
+  path-id rule (`bad_id`), then a non-number or unknown id is 404.
+- Every route but `health` is 503 `store_not_seeded` until seeded. `health` answers
+  `{ok: false, seq: 0, seededAt: null, ...}` then, and the server never creates store.db by itself
+  (so `clarity backup` keeps skipping the store until a seed).
+- An idempotent add (200) does not wake waiters; only a real write does.
+- Only writes through this server's HTTP wake a waiter. A write from another process (a CLI merge) is
+  seen by the next call, or when the wait ends.
+- `currency` is `string|null` in the schema: null only for a wallet with no currency.
+
+Not verified: den's own group (`/api/v1/clarity/*`, 502 `clarity_auth`, `clarity_down`) is den-fleet's.

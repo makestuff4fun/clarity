@@ -118,6 +118,25 @@ screens remain reachable and simply report that the feature is unavailable.
 Everything local — transactions, budgets, goals, reports, CSV import/export,
 local database export/import — works fully offline with no backend at all.
 
+## The clarity-store (on red)
+
+clarity-server also holds the money records themselves, in Cashew's schema 48 (`store.db` beside
+`clarity.db`, or `CLARITY_STORE_DB`), and serves them at `http://127.0.0.1:8796/api/v2/store/`
+exactly as [`docs/store-api.md`](docs/store-api.md) pins it. den reaches it as `/api/v1/clarity/*`.
+Load it once with `clarity store seed --from PATH` (or `--newest-backup`). The answers' JSON Schema is
+`server/clarity_server/store_schema.json` (`x-routes` maps each route to its shape), so den and
+den-desk can test their stubs against it. Device scopes: `store` reads, `store-edit` also writes.
+
+den's token is a device token for the device `den`. To mint it, on red:
+
+1. `clarity device pair den --scopes store,store-edit --json` prints a one-time code (valid 10 minutes).
+2. Redeem it once, by hand, from red:
+   `curl -s http://127.0.0.1:8796/api/v1/pair -H 'Content-Type: application/json' -d '{"code": "<the 8 words>", "name": "den", "platform": "den-fleet", "app_version": "1"}'`
+   The answer is `{"token": ..., "device": "den", "scopes": ["store", "store-edit"]}`.
+3. Write the token, alone, to `~/.config/den-fleet/clarity-store.token` with mode 0600
+   (`install -m 600 /dev/null ~/.config/den-fleet/clarity-store.token`, then paste it in). den reads that
+   file on every request. `clarity device revoke den` cuts it off; pairing `den` again replaces it.
+
 ---
 
 ## Look and feel

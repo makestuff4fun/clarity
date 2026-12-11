@@ -1,4 +1,4 @@
-"""clarity-server's HTTP API, all under /api/v1.
+"""clarity-server's HTTP API under /api/v1, plus the clarity-store under /api/v2/store (store_api.py).
 
 Every route except health and pair needs `Authorization: Bearer <token>`. Errors are
 {"error": {"code", "message"}}: 400 bad input, 401 no, bad or revoked token (or a
@@ -18,7 +18,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from . import VERSION, backups, chat, db, devices
+from . import VERSION, backups, chat, db, devices, store_api
 from .errors import ApiError
 
 _HTTP_CODES = {400: "bad_input", 401: "unauthorized", 403: "forbidden", 404: "not_found",
@@ -41,7 +41,7 @@ def default_data() -> str:
 
 
 def create_app(db_path: str, data_dir: str, *, clock=time.time, chat_cfg: chat.Config | None = None,
-               den_transport=None) -> FastAPI:
+               den_transport=None, store_path: str | None = None) -> FastAPI:
     Path(data_dir).mkdir(parents=True, exist_ok=True)
     db.init(db_path)
     lockout = devices.Lockout()
@@ -175,6 +175,9 @@ def create_app(db_path: str, data_dir: str, *, clock=time.time, chat_cfg: chat.C
                  dev: dict = Depends(need(None))):
         return {"messages": bridge.list(after, limit)}
 
+    # --- the clarity-store: /api/v2/store/ (docs/store-api.md, store_api.py) ----------------
+    store_api.mount(app, need, store_path or os.environ.get("CLARITY_STORE_DB")
+                    or str(Path(db_path).parent / "store.db"))
     return app
 
 

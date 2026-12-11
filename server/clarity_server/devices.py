@@ -1,6 +1,7 @@
 """Per-device auth: a phone pairs once with a one-time code (8 words, ~80 bits, 10 minutes,
 single use, stored as sha256) and gets a 256-bit bearer token, of which only the sha256 is
-stored. Scopes: backup (upload, list and fetch backups). Revocation takes effect on the
+stored. Scopes: backup (upload, list and fetch backups), store (read the clarity-store),
+store-edit (write it; needs store too). Revocation takes effect on the
 device's next request."""
 import hashlib
 import re
@@ -12,7 +13,7 @@ from urllib.parse import quote
 
 from .errors import ApiError
 
-SCOPES = ("backup",)
+SCOPES = ("backup", "store", "store-edit")
 DEFAULT_SCOPES = "backup"
 CODE_WORDS = 8
 CODE_TTL = 600                 # a pairing code is valid 10 minutes

@@ -1,0 +1,296 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://clarity.local/store-api/answers.json",
+  "title": "clarity-store API answers (docs/store-api.md, pinned 2026-12-11)",
+  "description": "Every answer shape in the pin. Validate an answer against {\"$ref\": \"#/$defs/<name>\"} with this document's $defs. x-routes maps each route (and status) to its $defs name; every error answer is #/$defs/error, and a 409 stale or exists is #/$defs/errorWithCurrent, a 409 in_use #/$defs/errorInUse.",
+  "x-routes": {
+    "GET health": "health",
+    "GET transactions": "transactionList",
+    "GET transaction/{pk}": "transactionOne",
+    "POST transactions/add": "transactionWrite",
+    "POST transaction/{pk}/edit": "transactionWrite",
+    "DELETE transaction/{pk}": "deleted",
+    "GET month/{YYYY-MM}": "month",
+    "GET categories": "categoryList",
+    "POST categories/add": "categoryWrite",
+    "POST category/{pk}/edit": "categoryWrite",
+    "DELETE category/{pk}": "deleted",
+    "GET wallets": "walletList",
+    "GET budgets": "budgetList",
+    "GET objectives": "objectiveList",
+    "GET conflicts": "conflictList",
+    "POST conflict/{id}/restore": "restored",
+    "GET changes": "changes"
+  },
+  "$defs": {
+    "ms": {"type": "integer"},
+    "msOrNull": {"type": ["integer", "null"]},
+    "strOrNull": {"type": ["string", "null"]},
+    "seq": {"type": "integer", "minimum": 0},
+
+    "Transaction": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["transactionPk", "name", "amount", "note", "categoryFk", "subCategoryFk", "walletFk", "currency",
+                   "dateCreated", "dateTimeModified", "income", "paid", "skipPaid", "type", "periodLength",
+                   "reoccurrence", "endDate", "objectiveFk", "pairedTransactionFk", "methodAdded"],
+      "properties": {
+        "transactionPk": {"type": "string"},
+        "name": {"type": "string"},
+        "amount": {"type": "number"},
+        "note": {"type": "string"},
+        "categoryFk": {"type": "string"},
+        "subCategoryFk": {"$ref": "#/$defs/strOrNull"},
+        "walletFk": {"type": "string"},
+        "currency": {"type": ["string", "null"], "description": "the wallet's, upper case; null only for a wallet with no currency"},
+        "dateCreated": {"$ref": "#/$defs/ms"},
+        "dateTimeModified": {"$ref": "#/$defs/msOrNull"},
+        "income": {"type": "boolean"},
+        "paid": {"type": "boolean"},
+        "skipPaid": {"type": "boolean"},
+        "type": {"enum": [null, "upcoming", "subscription", "repetitive", "credit", "debt"]},
+        "periodLength": {"type": ["integer", "null"]},
+        "reoccurrence": {"type": ["integer", "null"]},
+        "endDate": {"$ref": "#/$defs/msOrNull"},
+        "objectiveFk": {"$ref": "#/$defs/strOrNull"},
+        "pairedTransactionFk": {"$ref": "#/$defs/strOrNull"},
+        "methodAdded": {"type": ["integer", "null"]}
+      }
+    },
+    "Category": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["categoryPk", "name", "colour", "iconName", "emojiIconName", "income", "order", "mainCategoryPk",
+                   "dateTimeModified"],
+      "properties": {
+        "categoryPk": {"type": "string"},
+        "name": {"type": "string"},
+        "colour": {"$ref": "#/$defs/strOrNull"},
+        "iconName": {"$ref": "#/$defs/strOrNull"},
+        "emojiIconName": {"$ref": "#/$defs/strOrNull"},
+        "income": {"type": "boolean"},
+        "order": {"type": "integer"},
+        "mainCategoryPk": {"$ref": "#/$defs/strOrNull"},
+        "dateTimeModified": {"$ref": "#/$defs/msOrNull"}
+      }
+    },
+    "Wallet": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["walletPk", "name", "currency", "decimals", "colour", "iconName", "archived", "order"],
+      "properties": {
+        "walletPk": {"type": "string"},
+        "name": {"type": "string"},
+        "currency": {"$ref": "#/$defs/strOrNull"},
+        "decimals": {"type": "integer"},
+        "colour": {"$ref": "#/$defs/strOrNull"},
+        "iconName": {"$ref": "#/$defs/strOrNull"},
+        "archived": {"type": "boolean"},
+        "order": {"type": "integer"}
+      }
+    },
+    "ShownRow": {
+      "type": "object",
+      "description": "Cashew's own row (budgets, objectives, other tables in conflicts), camelCase, dates in ms; shown only",
+      "propertyNames": {"pattern": "^[a-z][A-Za-z0-9]*$"}
+    },
+    "AnyRow": {
+      "oneOf": [{"$ref": "#/$defs/Transaction"}, {"$ref": "#/$defs/Category"}, {"$ref": "#/$defs/Wallet"},
+                {"allOf": [{"$ref": "#/$defs/ShownRow"},
+                           {"not": {"anyOf": [{"required": ["transactionPk"]}, {"required": ["categoryPk"]},
+                                              {"required": ["walletPk"]}]}}]}]
+    },
+    "Conflict": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "table", "pk", "at", "lost", "won", "lostFrom", "wonFrom"],
+      "properties": {
+        "id": {"type": "string", "pattern": "^[A-Za-z0-9-]{1,64}$"},
+        "table": {"type": "string"},
+        "pk": {"type": "string"},
+        "at": {"$ref": "#/$defs/ms"},
+        "lost": {"anyOf": [{"$ref": "#/$defs/AnyRow"}, {"type": "null"}]},
+        "won": {"anyOf": [{"$ref": "#/$defs/AnyRow"}, {"type": "null"}], "description": "null when the row was deleted"},
+        "lostFrom": {"type": "string"},
+        "wonFrom": {"type": "string"}
+      }
+    },
+    "Change": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["seq", "table", "pk", "op", "ts", "by"],
+      "properties": {
+        "seq": {"$ref": "#/$defs/seq"},
+        "table": {"type": "string"},
+        "pk": {"type": "string"},
+        "op": {"enum": ["add", "edit", "delete"]},
+        "ts": {"$ref": "#/$defs/ms"},
+        "by": {"type": "string", "pattern": "^[A-Za-z0-9._-]{1,64}$"}
+      }
+    },
+    "cursor": {"type": ["string", "null"]},
+
+    "health": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ok", "schema", "seq", "seededAt", "lastSync"],
+      "properties": {
+        "ok": {"type": "boolean"},
+        "schema": {"const": 48},
+        "seq": {"$ref": "#/$defs/seq"},
+        "seededAt": {"$ref": "#/$defs/msOrNull"},
+        "lastSync": {"type": "object", "additionalProperties": {"$ref": "#/$defs/ms"}}
+      }
+    },
+    "transactionList": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["transactions", "next"],
+      "properties": {
+        "transactions": {"type": "array", "maxItems": 500, "items": {"$ref": "#/$defs/Transaction"}},
+        "next": {"$ref": "#/$defs/cursor"}
+      }
+    },
+    "transactionOne": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["transaction"],
+      "properties": {"transaction": {"$ref": "#/$defs/Transaction"}}
+    },
+    "transactionWrite": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["transaction", "seq"],
+      "properties": {"transaction": {"$ref": "#/$defs/Transaction"}, "seq": {"$ref": "#/$defs/seq"}}
+    },
+    "deleted": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["deleted", "seq"],
+      "properties": {"deleted": {"type": "string"}, "seq": {"$ref": "#/$defs/seq"}}
+    },
+    "month": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["month", "totals", "byCategory", "byWallet", "byDay"],
+      "properties": {
+        "month": {"type": "string", "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$"},
+        "totals": {"type": "array", "items": {
+          "type": "object", "additionalProperties": false,
+          "required": ["currency", "income", "expense", "net", "count"],
+          "properties": {"currency": {"type": "string"}, "income": {"type": "number", "minimum": 0},
+                         "expense": {"type": "number", "maximum": 0}, "net": {"type": "number"},
+                         "count": {"type": "integer", "minimum": 0}}}},
+        "byCategory": {"type": "array", "items": {
+          "type": "object", "additionalProperties": false,
+          "required": ["currency", "categoryPk", "name", "income", "expense", "count"],
+          "properties": {"currency": {"type": "string"}, "categoryPk": {"type": "string"},
+                         "name": {"$ref": "#/$defs/strOrNull"}, "income": {"type": "number", "minimum": 0},
+                         "expense": {"type": "number", "maximum": 0}, "count": {"type": "integer", "minimum": 0}}}},
+        "byWallet": {"type": "array", "items": {
+          "type": "object", "additionalProperties": false,
+          "required": ["walletPk", "name", "currency", "income", "expense", "net", "count"],
+          "properties": {"walletPk": {"type": "string"}, "name": {"$ref": "#/$defs/strOrNull"},
+                         "currency": {"type": "string"}, "income": {"type": "number", "minimum": 0},
+                         "expense": {"type": "number", "maximum": 0}, "net": {"type": "number"},
+                         "count": {"type": "integer", "minimum": 0}}}},
+        "byDay": {"type": "array", "items": {
+          "type": "object", "additionalProperties": false,
+          "required": ["day", "currency", "income", "expense"],
+          "properties": {"day": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"},
+                         "currency": {"type": "string"}, "income": {"type": "number", "minimum": 0},
+                         "expense": {"type": "number", "maximum": 0}}}}
+      }
+    },
+    "categoryList": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["categories"],
+      "properties": {"categories": {"type": "array", "items": {"$ref": "#/$defs/Category"}}}
+    },
+    "categoryWrite": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["category", "seq"],
+      "properties": {"category": {"$ref": "#/$defs/Category"}, "seq": {"$ref": "#/$defs/seq"}}
+    },
+    "walletList": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["wallets"],
+      "properties": {"wallets": {"type": "array", "items": {"$ref": "#/$defs/Wallet"}}}
+    },
+    "budgetList": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["budgets"],
+      "properties": {"budgets": {"type": "array", "items": {"allOf": [{"$ref": "#/$defs/ShownRow"}, {"required": ["budgetPk"]}]}}}
+    },
+    "objectiveList": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["objectives"],
+      "properties": {"objectives": {"type": "array", "items": {"allOf": [{"$ref": "#/$defs/ShownRow"}, {"required": ["objectivePk"]}]}}}
+    },
+    "conflictList": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["conflicts", "next"],
+      "properties": {
+        "conflicts": {"type": "array", "maxItems": 200, "items": {"$ref": "#/$defs/Conflict"}},
+        "next": {"$ref": "#/$defs/cursor"}
+      }
+    },
+    "restored": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["row", "seq"],
+      "properties": {"row": {"$ref": "#/$defs/AnyRow"}, "seq": {"$ref": "#/$defs/seq"}}
+    },
+    "changes": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["seq", "changes"],
+      "properties": {
+        "seq": {"$ref": "#/$defs/seq"},
+        "changes": {"type": "array", "maxItems": 500, "items": {"$ref": "#/$defs/Change"}}
+      }
+    },
+
+    "errorBody": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "message"],
+      "properties": {"code": {"type": "string", "pattern": "^[a-z_]+$"}, "message": {"type": "string"}}
+    },
+    "error": {
+      "type": "object",
+      "required": ["error"],
+      "properties": {
+        "error": {"$ref": "#/$defs/errorBody"},
+        "current": {"anyOf": [{"$ref": "#/$defs/AnyRow"}, {"type": "null"}]},
+        "count": {"type": "integer", "minimum": 1}
+      },
+      "additionalProperties": false
+    },
+    "errorWithCurrent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["error", "current"],
+      "properties": {
+        "error": {"allOf": [{"$ref": "#/$defs/errorBody"},
+                            {"properties": {"code": {"enum": ["stale", "exists"]}}}]},
+        "current": {"oneOf": [{"$ref": "#/$defs/Transaction"}, {"$ref": "#/$defs/Category"}]}
+      }
+    },
+    "errorInUse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["error", "count"],
+      "properties": {
+        "error": {"allOf": [{"$ref": "#/$defs/errorBody"}, {"properties": {"code": {"const": "in_use"}}}]},
+        "count": {"type": "integer", "minimum": 1}
+      }
+    }
+  }
+}
