@@ -3687,19 +3687,8 @@ class FinanceDatabase extends _$FinanceDatabase {
               " " +
               syncLog.pk.toString());
         } else if (syncLog.updateLogType != null) {
-          String name = "";
-          try {
-            name = syncLog.itemToUpdate?.title;
-          } catch (e) {}
-          try {
-            name = syncLog.itemToUpdate?.name;
-          } catch (e) {}
-          print(
-            "Sync Log: Creating " +
-                syncLog.updateLogType.toString() +
-                " " +
-                name,
-          );
+          // Never the row's name or amount: logs leave the phone in bug reports.
+          print("Sync Log: Creating " + syncLog.updateLogType.toString());
         }
 
         if (syncLog.deleteLogType == DeleteLogType.TransactionWallet) {

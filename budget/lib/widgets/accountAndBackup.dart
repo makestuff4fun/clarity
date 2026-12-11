@@ -32,6 +32,7 @@ import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:path/path.dart' as p;
 import 'package:budget/struct/backend/claritySyncBackend.dart';
+import 'package:budget/struct/claritySync.dart';
 import 'package:budget/pages/clarityPairPage.dart';
 import 'package:budget/struct/backend/syncBackend.dart';
 import 'package:shimmer/shimmer.dart';
@@ -799,6 +800,29 @@ class _BackupManagementState extends State<BackupManagement> {
                   icon: appStateSettings["outlinedIcons"]
                       ? Icons.cloud_done_outlined
                       : Icons.cloud_done_rounded,
+                )
+              : SizedBox.shrink(),
+          widget.isManaging &&
+                  widget.isClientSync == false &&
+                  syncBackend is ClaritySyncBackend
+              ? SettingsContainerSwitch(
+                  key: ValueKey("claritySyncWithRed"),
+                  enableBorderRadius: true,
+                  onSwitched: (value) async {
+                    if (value) {
+                      await turnOnClaritySync();
+                    } else {
+                      await setClaritySyncEnabled(false);
+                    }
+                  },
+                  initialValue: claritySyncEnabled,
+                  title: "Sync with red",
+                  description: clarityPaired
+                      ? "Keeps this phone and the records on red the same, both ways"
+                      : "Pair with red first (clarity://provision link)",
+                  icon: appStateSettings["outlinedIcons"]
+                      ? Icons.cloud_sync_outlined
+                      : Icons.cloud_sync_rounded,
                 )
               : SizedBox.shrink(),
           widget.isClientSync

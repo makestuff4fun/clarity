@@ -729,3 +729,47 @@ For the app task (phone side):
 
 Not verified: no real Clarity app has run this flow; Cashew's merge of the snapshot is checked only by reading
 the downloaded file, not by running `_syncData`.
+
+# phone-sync (`check_phone_sync.sh`, 2026-12-11)
+
+Clarity's built-in Cashew sync (`budget/lib/struct/syncClient.dart`) against `/api/v2/sync/` (sync-server above).
+Run: `bash .den/checks/check_phone_sync.sh` (a few minutes: two `flutter test` runs and a release build).
+Every row and token is invented; both servers listen on loopback only.
+
+What it pins:
+- `phone_sync_routing_test.dart` (fake server, 10 tests): `uploadFile("sync-*.sqlite")` -> `POST /api/v2/sync/upload?name=`,
+  any other name -> `POST /api/v1/backups`; `listFiles(nameContains: "sync-")` lists only `GET /api/v2/sync/files`;
+  `listFiles()` lists only the backups while the switch is off, backups + sync files while it is on;
+  `downloadFile("store" | "d-<16 hex>")` -> `/api/v2/sync/file/<id>`, any other id -> `/api/v1/backups/<id>`;
+  `deleteFile` of a sync id is a quiet no-op. The switch is off on a new install and on upgrade (old settings with
+  `backupSync: true`, paired); turning it on sets `backupSync` and `hasSignedIn`. A 403 or a 409 `schema_mismatch`
+  turns it off and shows one message (without the token); a 500 or a dead server leaves it on.
+- `phone_sync_e2e_test.dart` (5 tests) with `phone_sync_server.py`: the real clarity-server, a store seeded from an
+  invented schema-48 file, devices `phone-a`, `phone-b` (backup + sync) and `den` (store, store-edit). Two app
+  databases (copies of the seed) sync with the app's own code: `ClaritySyncBackend` uploads
+  `sync-<clientID>.sqlite`, then `_syncData`'s pull loop (lastSynced check, `downloadFile`, `collectSyncLogs`,
+  `processSyncLogs`). A row added on A reaches B; an edit through `/api/v2/store` reaches A; a delete on A
+  (`deleteTransaction`, a DeleteLog) reaches B; a delete through `/api/v2/store` reaches both.
+- `bin/release --dry-run --out ~/.local/share/clarity/phone-sync-release` (override: `PHONE_SYNC_APK_DIR`) builds
+  `clarity-5.8.0.apk`, which bundles `lib/arm64-v8a/libsqlite3.so` and has versionName 5.8.0. Never published.
+
+Choices:
+- The switch ("Sync with red", in the Backups sheet) is the shared preference `claritySyncWithRed`, beside the
+  pairing and outside `userSettings`, so a restored backup or an upgrade never turns it on. `_syncData` and
+  `createSyncBackup` return at once on red unless it is on and the phone is paired; Cashew's own `backupSync`
+  (default true, so on for every existing install) is no longer enough. Before this change, a paired phone's
+  startup `_syncData` uploaded `sync-<clientID>.sqlite` to `/api/v1/backups` as one more backup; now nothing.
+- Triggers (`lib/struct/claritySync.dart`): 5 s after app start (with the auto backup), resume, 5 s after the last
+  local edit (`watchAllForAutoSync`, debounced, ignored while a sync runs) and every 15 min while in the foreground.
+  `runAllCloudFunctions` on app load also runs `syncData`, as in Cashew; `canSyncData` keeps them from overlapping.
+- On red `createSyncBackup` uploads directly (no `deleteBackup`, no `createBackup`), so a failure reaches the
+  caller instead of createBackup's snackbar: offline is skipped quietly (one `print` of the error text), a refusal
+  turns the switch off. Refusals are caught in `ClaritySyncBackend` itself, so every path (startup
+  `runAllCloudFunctions`, pull to refresh, the triggers) turns the switch off.
+- Logging: `_syncData` printed every pulled row (`print(newTransactions)`) and `processSyncLogs` printed each row's
+  name. Both now print only types and counts. `collectSyncLogs` is `_syncData`'s collection step, moved out
+  unchanged so the e2e test runs the same code.
+
+Not verified: no real phone has run it. The e2e test drives the backend and `_syncData`'s pull/merge path,
+not `_syncData` itself (it needs a BuildContext, path_provider and the loading widgets); the switch UI, the
+timers and the lifecycle triggers are not exercised by any test.

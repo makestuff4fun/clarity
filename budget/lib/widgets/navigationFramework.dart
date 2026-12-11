@@ -37,6 +37,7 @@ import 'package:budget/struct/quickActions.dart';
 import 'package:budget/struct/settings.dart';
 import 'package:budget/struct/shareBudget.dart';
 import 'package:budget/struct/syncClient.dart';
+import 'package:budget/struct/claritySync.dart';
 import 'package:budget/widgets/accountAndBackup.dart';
 import 'package:budget/widgets/bottomNavBar.dart';
 import 'package:budget/widgets/button.dart';
@@ -456,6 +457,8 @@ class PageNavigationFrameworkState extends State<PageNavigationFramework> {
       checkForUpdateOnStart(context);
 
       database.watchAllForAutoSync().listen((event) {
+        // "Sync with red": a few seconds after the last local edit
+        claritySyncSoon();
         // Must be logged in to perform an automatic sync - syncUser != null
         // If we remove this, it will ask the user to login though - but it can be annoying
         // Users can visually see the last time of sync, especially on web where sign-in is not automatic,

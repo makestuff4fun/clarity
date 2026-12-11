@@ -20,6 +20,7 @@ import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:path/path.dart' as p;
 import 'package:budget/struct/backend/syncBackend.dart';
+import 'package:budget/struct/backend/claritySyncBackend.dart';
 import 'dart:io';
 
 bool isSyncBackupFile(String? backupFileName) {
@@ -80,6 +81,8 @@ Future<bool> createSyncBackup(
   if (appStateSettings["hasSignedIn"] == false) return false;
   if (errorSigningInDuringCloud == true) return false;
   if (appStateSettings["backupSync"] == false) return false;
+  // On red, sync runs only with "Sync with red" on (see claritySync.dart).
+  if (syncBackend is ClaritySyncBackend && !claritySyncActive) return false;
   if (changeMadeSync == true && appStateSettings["syncEveryChange"] == false)
     return false;
   // create the auto syncs after 10 seconds of no changes
@@ -121,6 +124,22 @@ Future<bool> createSyncBackup(
     if (changeMadeSync)
       loadingIndeterminateKey.currentState?.setVisibility(false);
     return false;
+  }
+
+  if (syncBackend is ClaritySyncBackend) {
+    // red replaces this device's sync file on each upload: nothing to delete
+    // first, and a failure (offline, or a refusal) must reach the caller rather
+    // than createBackup's snackbar.
+    try {
+      await backupSettings();
+      final DBFileInfo info = await getCurrentDBFileInfo();
+      await syncBackend.uploadFile(
+          name: getCurrentDeviceSyncBackupFileName(), bytes: info.dbFileBytes);
+    } finally {
+      if (changeMadeSync)
+        loadingIndeterminateKey.currentState?.setVisibility(false);
+    }
+    return true;
   }
 
   List<SyncFile> files = await syncBackend.listFiles();
@@ -199,6 +218,120 @@ Future<bool> syncData(BuildContext context) async {
   return syncDataCompleter.operation.value;
 }
 
+/// The rows and DeleteLogs of [databaseSync] modified at or after [lastSynced], as
+/// Cashew's SyncLogs for processSyncLogs. Nothing about a row is logged.
+Future<List<SyncLog>> collectSyncLogs(
+    FinanceDatabase databaseSync, DateTime lastSynced) async {
+  List<SyncLog> syncLogs = [];
+  List<TransactionWallet> newWallets =
+      await databaseSync.getAllNewWallets(lastSynced);
+  for (TransactionWallet newEntry in newWallets) {
+    syncLogs.add(SyncLog(
+      deleteLogType: null,
+      updateLogType: UpdateLogType.TransactionWallet,
+      pk: newEntry.walletPk,
+      itemToUpdate: newEntry,
+      transactionDateTime: newEntry.dateTimeModified,
+    ));
+  }
+
+  List<TransactionCategory> newCategories =
+      await databaseSync.getAllNewCategories(lastSynced);
+  for (TransactionCategory newEntry in newCategories) {
+    syncLogs.add(SyncLog(
+      deleteLogType: null,
+      updateLogType: UpdateLogType.TransactionCategory,
+      pk: newEntry.categoryPk,
+      itemToUpdate: newEntry,
+      transactionDateTime: newEntry.dateTimeModified,
+    ));
+  }
+
+  List<Budget> newBudgets = await databaseSync.getAllNewBudgets(lastSynced);
+  for (Budget newEntry in newBudgets) {
+    syncLogs.add(SyncLog(
+      deleteLogType: null,
+      updateLogType: UpdateLogType.Budget,
+      pk: newEntry.budgetPk,
+      itemToUpdate: newEntry,
+      transactionDateTime: newEntry.dateTimeModified,
+    ));
+  }
+
+  List<CategoryBudgetLimit> newCategoryBudgetLimits =
+      await databaseSync.getAllNewCategoryBudgetLimits(lastSynced);
+  for (CategoryBudgetLimit newEntry in newCategoryBudgetLimits) {
+    syncLogs.add(SyncLog(
+      deleteLogType: null,
+      updateLogType: UpdateLogType.CategoryBudgetLimit,
+      pk: newEntry.categoryLimitPk,
+      itemToUpdate: newEntry,
+      transactionDateTime: newEntry.dateTimeModified,
+    ));
+  }
+
+  List<Transaction> newTransactions =
+      await databaseSync.getAllNewTransactions(lastSynced);
+  for (Transaction newEntry in newTransactions) {
+    syncLogs.add(SyncLog(
+      deleteLogType: null,
+      updateLogType: UpdateLogType.Transaction,
+      pk: newEntry.transactionPk,
+      itemToUpdate: newEntry,
+      transactionDateTime: newEntry.dateTimeModified,
+    ));
+  }
+
+  List<TransactionAssociatedTitle> newTitles =
+      await databaseSync.getAllNewAssociatedTitles(lastSynced);
+  for (TransactionAssociatedTitle newEntry in newTitles) {
+    syncLogs.add(SyncLog(
+      deleteLogType: null,
+      updateLogType: UpdateLogType.TransactionAssociatedTitle,
+      pk: newEntry.associatedTitlePk,
+      itemToUpdate: newEntry,
+      transactionDateTime: newEntry.dateTimeModified,
+    ));
+  }
+
+  for (ScannerTemplate newEntry
+      in (await databaseSync.getAllNewScannerTemplates(lastSynced))) {
+    syncLogs.add(SyncLog(
+      deleteLogType: null,
+      updateLogType: UpdateLogType.ScannerTemplate,
+      pk: newEntry.scannerTemplatePk,
+      itemToUpdate: newEntry,
+      transactionDateTime: newEntry.dateTimeModified,
+    ));
+  }
+
+  List<Objective> newObjectives =
+      await databaseSync.getAllNewObjectives(lastSynced);
+  for (Objective newEntry in newObjectives) {
+    syncLogs.add(SyncLog(
+      deleteLogType: null,
+      updateLogType: UpdateLogType.Objective,
+      pk: newEntry.objectivePk,
+      itemToUpdate: newEntry,
+      transactionDateTime: newEntry.dateTimeModified,
+    ));
+  }
+
+  List<DeleteLog> deleteLogs =
+      await databaseSync.getAllNewDeleteLogs(lastSynced);
+
+  for (DeleteLog deleteLog in deleteLogs) {
+    syncLogs.add(SyncLog(
+      deleteLogType: deleteLog.type,
+      updateLogType: null,
+      pk: deleteLog.entryPk,
+      transactionDateTime: deleteLog.dateTimeModified,
+    ));
+  }
+
+  return syncLogs;
+}
+
 // load the latest backup and import any newly modified data into the db
 Future<bool> _syncData(BuildContext context) async {
   if (canSyncData == false) return false;
@@ -209,6 +342,7 @@ Future<bool> _syncData(BuildContext context) async {
   if (appStateSettings["backupSync"] == false) return false;
   if (appStateSettings["hasSignedIn"] == false) return false;
   if (errorSigningInDuringCloud == true) return false;
+  if (syncBackend is ClaritySyncBackend && !claritySyncActive) return false;
 
   // We only want to prevent this if silent sign in, otherwise we can show the user the google login popup every time on web?
   // Prevent sign-in on web - background sign-in cannot access Google Drive etc.
@@ -327,128 +461,7 @@ Future<bool> _syncData(BuildContext context) async {
     }
 
     try {
-      List<TransactionWallet> newWallets =
-          await databaseSync.getAllNewWallets(lastSynced);
-      for (TransactionWallet newEntry in newWallets) {
-        syncLogs.add(SyncLog(
-          deleteLogType: null,
-          updateLogType: UpdateLogType.TransactionWallet,
-          pk: newEntry.walletPk,
-          itemToUpdate: newEntry,
-          transactionDateTime: newEntry.dateTimeModified,
-        ));
-      }
-      print("NEW WALLETS");
-      print(newWallets);
-
-      List<TransactionCategory> newCategories =
-          await databaseSync.getAllNewCategories(lastSynced);
-      for (TransactionCategory newEntry in newCategories) {
-        syncLogs.add(SyncLog(
-          deleteLogType: null,
-          updateLogType: UpdateLogType.TransactionCategory,
-          pk: newEntry.categoryPk,
-          itemToUpdate: newEntry,
-          transactionDateTime: newEntry.dateTimeModified,
-        ));
-      }
-      print("NEW CATEGORIES");
-      print(newCategories);
-
-      List<Budget> newBudgets = await databaseSync.getAllNewBudgets(lastSynced);
-      for (Budget newEntry in newBudgets) {
-        syncLogs.add(SyncLog(
-          deleteLogType: null,
-          updateLogType: UpdateLogType.Budget,
-          pk: newEntry.budgetPk,
-          itemToUpdate: newEntry,
-          transactionDateTime: newEntry.dateTimeModified,
-        ));
-      }
-      print("NEW BUDGETS");
-      print(newBudgets);
-
-      List<CategoryBudgetLimit> newCategoryBudgetLimits =
-          await databaseSync.getAllNewCategoryBudgetLimits(lastSynced);
-      for (CategoryBudgetLimit newEntry in newCategoryBudgetLimits) {
-        syncLogs.add(SyncLog(
-          deleteLogType: null,
-          updateLogType: UpdateLogType.CategoryBudgetLimit,
-          pk: newEntry.categoryLimitPk,
-          itemToUpdate: newEntry,
-          transactionDateTime: newEntry.dateTimeModified,
-        ));
-      }
-      print("NEW CATEGORY LIMITS");
-      print(newCategoryBudgetLimits);
-
-      List<Transaction> newTransactions =
-          await databaseSync.getAllNewTransactions(lastSynced);
-      for (Transaction newEntry in newTransactions) {
-        syncLogs.add(SyncLog(
-          deleteLogType: null,
-          updateLogType: UpdateLogType.Transaction,
-          pk: newEntry.transactionPk,
-          itemToUpdate: newEntry,
-          transactionDateTime: newEntry.dateTimeModified,
-        ));
-      }
-      print("NEW TRANSACTIONS");
-      print(newTransactions);
-
-      List<TransactionAssociatedTitle> newTitles =
-          await databaseSync.getAllNewAssociatedTitles(lastSynced);
-      for (TransactionAssociatedTitle newEntry in newTitles) {
-        syncLogs.add(SyncLog(
-          deleteLogType: null,
-          updateLogType: UpdateLogType.TransactionAssociatedTitle,
-          pk: newEntry.associatedTitlePk,
-          itemToUpdate: newEntry,
-          transactionDateTime: newEntry.dateTimeModified,
-        ));
-      }
-      print("NEW TITLES");
-      print(newTitles);
-
-      for (ScannerTemplate newEntry
-          in (await databaseSync.getAllNewScannerTemplates(lastSynced))) {
-        syncLogs.add(SyncLog(
-          deleteLogType: null,
-          updateLogType: UpdateLogType.ScannerTemplate,
-          pk: newEntry.scannerTemplatePk,
-          itemToUpdate: newEntry,
-          transactionDateTime: newEntry.dateTimeModified,
-        ));
-      }
-
-      List<Objective> newObjectives =
-          await databaseSync.getAllNewObjectives(lastSynced);
-      for (Objective newEntry in newObjectives) {
-        syncLogs.add(SyncLog(
-          deleteLogType: null,
-          updateLogType: UpdateLogType.Objective,
-          pk: newEntry.objectivePk,
-          itemToUpdate: newEntry,
-          transactionDateTime: newEntry.dateTimeModified,
-        ));
-      }
-      print("NEW OBJECTIVES");
-      print(newObjectives);
-
-      List<DeleteLog> deleteLogs =
-          await databaseSync.getAllNewDeleteLogs(lastSynced);
-
-      for (DeleteLog deleteLog in deleteLogs) {
-        syncLogs.add(SyncLog(
-          deleteLogType: deleteLog.type,
-          updateLogType: null,
-          pk: deleteLog.entryPk,
-          transactionDateTime: deleteLog.dateTimeModified,
-        ));
-      }
-
-      print("DELETE LOGS");
-      print(deleteLogs);
+      syncLogs.addAll(await collectSyncLogs(databaseSync, lastSynced));
     } catch (e) {
       print("Syncing error and failed: " + e.toString());
       filesSyncing.remove(file);

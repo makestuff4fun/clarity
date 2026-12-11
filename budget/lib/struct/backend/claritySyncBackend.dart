@@ -65,8 +65,42 @@ class ClaritySyncBackend implements SyncBackend {
   @override
   Future<void> signOut() async {}
 
+  /// Runs a call to /api/v2/sync; a refusal from red turns "Sync with red" off.
+  Future<T> _sync<T>(Future<T> Function() call) async {
+    try {
+      return await call();
+    } on ClarityServerException catch (e) {
+      if (isClaritySyncRefusal(e)) await claritySyncRefused(e);
+      rethrow;
+    }
+  }
+
+  /// Listing: the backups exactly as before, plus red's sync file when "Sync with red" is on.
+  /// A [nameContains] naming the sync files ("sync-") lists only /api/v2/sync.
   @override
   Future<List<SyncFile>> listFiles({String? nameContains}) async {
+    final bool onlySync =
+        nameContains != null && isClaritySyncFileName(nameContains);
+    final List<SyncFile> files = [
+      if (!onlySync) ...await _listBackups(),
+      if (onlySync || claritySyncEnabled) ...await listSyncFiles(),
+    ];
+    if (nameContains == null) return files;
+    return files.where((f) => f.name!.contains(nameContains)).toList();
+  }
+
+  /// Cashew's sync files on red: only the store's snapshot, "sync-store.sqlite".
+  Future<List<SyncFile>> listSyncFiles() => _sync(() async => [
+        for (final ClaritySyncFile f in await server.syncList())
+          SyncFile(
+            id: f.id,
+            name: f.name,
+            modifiedTime: DateTime.fromMillisecondsSinceEpoch(f.modified),
+            size: f.bytes,
+          )
+      ]);
+
+  Future<List<SyncFile>> _listBackups() async {
     final List<SyncFile> files = [
       for (final ClarityBackup b in await server.list())
         SyncFile(
@@ -77,10 +111,11 @@ class ClaritySyncBackend implements SyncBackend {
           size: b.bytes,
         )
     ];
-    if (nameContains == null) return files;
-    return files.where((f) => f.name!.contains(nameContains)).toList();
+    return files;
   }
 
+  /// "sync-*.sqlite" goes to /api/v2/sync (red merges it into the store); anything else is a
+  /// backup on /api/v1/backups, as before.
   @override
   Future<SyncFile> uploadFile({
     required String name,
@@ -88,6 +123,15 @@ class ClaritySyncBackend implements SyncBackend {
     String? description,
     bool appData = true,
   }) async {
+    if (isClaritySyncFileName(name)) {
+      final ClaritySyncFile f = await _sync(() => server.syncUpload(name, bytes));
+      return SyncFile(
+        id: f.id,
+        name: f.name,
+        modifiedTime: DateTime.fromMillisecondsSinceEpoch(f.modified),
+        size: f.bytes,
+      );
+    }
     final ClarityBackup b = await server.upload(bytes);
     await sharedPreferences.setString(_kLastSha, b.sha256);
     return SyncFile(
@@ -99,11 +143,69 @@ class ClaritySyncBackend implements SyncBackend {
   }
 
   @override
-  Future<Uint8List> downloadFile(String fileId) => server.download(fileId);
+  Future<Uint8List> downloadFile(String fileId) => isClaritySyncFileId(fileId)
+      ? _sync(() => server.syncDownload(fileId))
+      : server.download(fileId);
 
+  /// Red replaces a device's sync file on each upload, so deleting one is a quiet no-op.
   @override
-  Future<void> deleteFile(String fileId) async =>
-      throw "Deleting backups is not supported: red keeps every backup";
+  Future<void> deleteFile(String fileId) async {
+    if (isClaritySyncFileId(fileId)) return;
+    throw "Deleting backups is not supported: red keeps every backup";
+  }
+}
+
+// --- "Sync with red": Cashew's own sync against the clarity-store (/api/v2/sync/) ---
+
+/// Kept beside the pairing, outside "userSettings", so restoring a backup never turns it on.
+const String _kSyncOn = "claritySyncWithRed";
+
+/// Cashew's sync file names: "sync-<clientID>.sqlite" (and red's "sync-store.sqlite").
+bool isClaritySyncFileName(String name) => name.startsWith("sync-");
+
+/// Ids of /api/v2/sync files: "store", or "d-<16 hex>" for a device's own upload.
+bool isClaritySyncFileId(String id) =>
+    id == "store" || RegExp(r"^d-[0-9a-f]{16}$").hasMatch(id);
+
+/// The "Sync with red" switch. Off unless the user turned it on on this phone.
+bool get claritySyncEnabled => sharedPreferences.getBool(_kSyncOn) ?? false;
+
+/// Sync runs only with the switch on, the phone paired and red as the backend.
+bool get claritySyncActive =>
+    !kIsWeb &&
+    claritySyncEnabled &&
+    clarityPaired &&
+    syncBackend is ClaritySyncBackend;
+
+/// Turns "Sync with red" on or off, with the settings Cashew's _syncData checks.
+Future<void> setClaritySyncEnabled(bool on) async {
+  await sharedPreferences.setBool(_kSyncOn, on);
+  await updateSettings("backupSync", on,
+      pagesNeedingRefresh: [], updateGlobalState: false);
+  if (on && clarityPaired) {
+    await updateSettings("hasSignedIn", true,
+        pagesNeedingRefresh: [], updateGlobalState: false);
+  }
+}
+
+/// A refusal from red: the token lacks `sync` (403) or the database is another schema (409).
+bool isClaritySyncRefusal(Object e) =>
+    e is ClarityServerException &&
+    (e.status == 403 || (e.status == 409 && e.code == "schema_mismatch"));
+
+/// The one message shown when red refuses; the app sets it to a snackbar.
+void Function(String message)? onClaritySyncRefused;
+
+String claritySyncRefusalMessage(ClarityServerException e) => e.status == 403
+    ? "Sync with red is off: red has not allowed this phone to sync yet."
+    : "Sync with red is off: red keeps a different database version than this app.";
+
+/// Turns the switch off and says why, once.
+Future<void> claritySyncRefused(ClarityServerException e) async {
+  final bool wasOn = claritySyncEnabled;
+  await setClaritySyncEnabled(false);
+  print("Sync with red turned off: refused with HTTP ${e.status}");
+  if (wasOn) onClaritySyncRefused?.call(claritySyncRefusalMessage(e));
 }
 
 bool _autoBackupRunning = false;

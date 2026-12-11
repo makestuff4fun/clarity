@@ -37,12 +37,39 @@ class ClarityBackup {
       );
 }
 
+/// One file of Cashew's sync on red (/api/v2/sync/).
+class ClaritySyncFile {
+  final String id;
+  final String name;
+
+  /// Milliseconds since the epoch, server clock.
+  final int modified;
+  final int bytes;
+
+  const ClaritySyncFile({
+    required this.id,
+    required this.name,
+    required this.modified,
+    required this.bytes,
+  });
+
+  factory ClaritySyncFile.fromJson(Map<String, dynamic> js) => ClaritySyncFile(
+        id: js["id"].toString(),
+        name: js["name"].toString(),
+        modified: (js["modified"] as num).toInt(),
+        bytes: (js["bytes"] as num).toInt(),
+      );
+}
+
 /// A failed call to clarity-server. Never carries a token or pairing code.
 class ClarityServerException implements Exception {
   /// HTTP status, or null when no request was made.
   final int? status;
+
+  /// The server's error code ("missing_scope", "schema_mismatch", ...), when it sent one.
+  final String? code;
   final String message;
-  const ClarityServerException(this.message, {this.status});
+  const ClarityServerException(this.message, {this.status, this.code});
 
   @override
   String toString() => message;
@@ -112,6 +139,34 @@ class ClarityServer {
   Future<Uint8List> download(String id) =>
       _authed("GET", "/api/v1/backups/${Uri.encodeComponent(id)}");
 
+  // --- Cashew's own sync with the clarity-store: /api/v2/sync/ (device scope `sync`) ---
+
+  /// Uploads this phone's whole database as [name] ("sync-<clientID>.sqlite"); red merges it
+  /// into the store. 409 schema_mismatch when the database is not schema 48.
+  Future<ClaritySyncFile> syncUpload(String name, Uint8List db) async {
+    final res = await _authed(
+      "POST",
+      "/api/v2/sync/upload?name=${Uri.encodeQueryComponent(name)}",
+      headers: {HttpHeaders.contentTypeHeader: "application/octet-stream"},
+      body: db,
+    );
+    return ClaritySyncFile.fromJson(
+        jsonDecode(utf8.decode(res)) as Map<String, dynamic>);
+  }
+
+  /// The sync files red offers: only the store's snapshot, "sync-store.sqlite".
+  Future<List<ClaritySyncFile>> syncList() async {
+    final res = await _authed("GET", "/api/v2/sync/files");
+    final js = jsonDecode(utf8.decode(res));
+    return [
+      for (final f in (js is List ? js : const []))
+        ClaritySyncFile.fromJson(f as Map<String, dynamic>)
+    ];
+  }
+
+  Future<Uint8List> syncDownload(String id) =>
+      _authed("GET", "/api/v2/sync/file/${Uri.encodeComponent(id)}");
+
   Future<Uint8List> _authed(String method, String path,
       {Map<String, String> headers = const {}, List<int>? body}) {
     final t = token();
@@ -143,12 +198,22 @@ class ClarityServer {
       if (res.statusCode != 200) {
         throw ClarityServerException(
             "clarity-server: ${_errorMessage(bytes) ?? "HTTP ${res.statusCode}"}",
-            status: res.statusCode);
+            status: res.statusCode,
+            code: _errorCode(bytes));
       }
       return bytes;
     } finally {
       client.close(force: true);
     }
+  }
+
+  static String? _errorCode(Uint8List bytes) {
+    try {
+      final js = jsonDecode(utf8.decode(bytes));
+      final e = js is Map ? js["error"] : null;
+      if (e is Map && e["code"] is String) return e["code"] as String;
+    } catch (_) {}
+    return null;
   }
 
   static String? _errorMessage(Uint8List bytes) {

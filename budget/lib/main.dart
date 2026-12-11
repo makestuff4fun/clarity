@@ -14,6 +14,7 @@ import 'package:budget/widgets/fadeIn.dart';
 import 'package:budget/struct/languageMap.dart';
 import 'package:budget/struct/initializeBiometrics.dart';
 import 'package:budget/struct/backend/claritySyncBackend.dart';
+import 'package:budget/struct/claritySync.dart';
 import 'package:budget/struct/backend/syncBackend.dart';
 import 'package:budget/widgets/util/appLinks.dart';
 import 'package:budget/widgets/util/onAppResume.dart';
@@ -61,8 +62,10 @@ void main() async {
           ),
         ),
       ),
-      onStarted: () =>
-          Future.delayed(Duration(seconds: 5), () => clarityAutoBackup()),
+      onStarted: () => Future.delayed(Duration(seconds: 5), () {
+        clarityAutoBackup();
+        startClaritySync();
+      }),
     );
   }, onError: handleStartupZoneError);
 }
@@ -216,6 +219,7 @@ class App extends StatelessWidget {
           onAppResume: () async {
             await setHighRefreshRate();
             clarityAutoBackup();
+            claritySyncNow();
           },
           child: InitializeBiometrics(
             child: InitializeNotificationService(
