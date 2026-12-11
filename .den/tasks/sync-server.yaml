@@ -1,0 +1,51 @@
+title: "clarity-server: /api/v2/sync, so Clarity's built-in sync can use the store as one more device"
+priority: 12
+model: opus
+provider: claude-main
+runaway: {minutes: 150}
+needs: [store-api]
+context: [docs/store-api.md, server/clarity_server/store.py, server/clarity_server/store_api.py, server/clarity_server/app.py,
+          server/clarity_server/devices.py, server/clarity_server/cli.py, budget/lib/struct/syncClient.dart,
+          budget/lib/struct/backend/claritySyncBackend.dart, .den/checks/check_store_api.sh, .den/checks/NOTES.md, README.md]
+protected: [.den/tasks/**, .den/project.yaml, .den/setup.sh, .den/checks/check_server.py, .den/checks/check_server_backup.py,
+            .den/checks/check_server_chat.py, .den/checks/check_money_summary.py, .den/checks/server_common.py,
+            .den/checks/check_store_core.sh, .den/checks/check_store_api.sh, budget/**, docs/store-api.md]
+done_when: bash .den/checks/check_sync_server.sh
+do: |
+  THE JOB
+  Clarity is Cashew. Its built-in sync (budget/lib/struct/syncClient.dart, _syncData) uploads this device's whole
+  database as "sync-<clientID>.sqlite". It then lists the other "sync-*.sqlite" files, downloads each one that changed
+  since it last synced with that client, and merges its newer rows and DeleteLogs. The store (store.py:
+  merge, publish) is built to act as one more such device. Add the server half:
+  - Scope `sync` in devices.SCOPES, and `clarity device grant NAME SCOPE...` / `clarity device ungrant ...` in the CLI,
+    so an already paired phone can get it without pairing again.
+  - Under /api/v2/sync/ (scope sync), shaped for the app's SyncBackend (listFiles / uploadFile / downloadFile):
+    * POST upload?name=sync-<clientID>.sqlite: raw SQLite body, at most 64 MiB. Store it as that device's latest sync
+      file, then merge it into the store with store.merge (the device = the paired device's name, with the last-synced
+      time kept per device). Answer {id, name, modified (ms), bytes, merged: {table: count}, conflicts: n}. A snapshot
+      that is not schema 48 is 409 schema_mismatch, and nothing merges.
+    * GET files: every sync file the app should see, as [{id, name, modified, bytes}]. That is the store's own
+      published snapshot, named "sync-store.sqlite" with the time of its last change, plus other devices' latest sync
+      files if you judge Cashew's flow needs them. Say which in NOTES.md.
+    * GET file/{id}: the bytes. For the store, publish a fresh snapshot (store.publish) when it changed since the last one.
+  - The pinned docs/store-api.md is NOT changed. These routes are not in den's group.
+  - README.md: how to grant `sync` to a phone.
+
+  THE WHY
+  Brian said go on 2026-12-10 for one store of his money records on red, synced with the phone through Clarity's own
+  sync, so the phone keeps working offline and a desk mini-app can fix and analyse the same records. The next task
+  turns the phone side on.
+
+  GUARDRAILS
+  - Use made-up data only. Never read real backups or a real phone database. Do not change budget/ or the pinned API.
+    Every existing check must keep passing.
+  - NEVER feed a script through a heredoc, not even a short one: write it to a file and run the file. Stage files by name.
+
+  DONE MEANS
+  - `bash .den/checks/check_sync_server.sh` (yours to write; it must fail on today's tree) exits 0. It covers the scope
+    and grant; two fake devices A and B with fake schema-48 databases, where A uploads, the store merges, B lists and
+    downloads the store's snapshot and sees A's row; an edit made through /api/v2/store reaching the published snapshot;
+    a delete travelling as a DeleteLog; a newer-wins conflict recorded; a non-48 upload refused; and the 64 MiB cap.
+    Add it to NOTES.md.
+  - Report in 2 bullets: the exact file names and ids the app will see, and anything about Cashew's flow the app task
+    must know.
