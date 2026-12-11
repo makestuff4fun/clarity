@@ -137,6 +137,20 @@ den's token is a device token for the device `den`. To mint it, on red:
    (`install -m 600 /dev/null ~/.config/den-fleet/clarity-store.token`, then paste it in). den reads that
    file on every request. `clarity device revoke den` cuts it off; pairing `den` again replaces it.
 
+### Syncing the phone with the store (scope `sync`)
+
+Clarity's own sync (Cashew's) reaches the store at `/api/v2/sync/` (`upload`, `files`, `file/{id}`), which
+needs the device scope `sync`. A phone that is already paired gets it without pairing again. On red:
+
+1. `clarity device list` shows the phone's name (for example `find-n6`) and its scopes.
+2. `clarity device grant find-n6 sync` adds the scope; it prints the device's scopes now. It takes effect
+   on the phone's next request.
+3. `clarity device ungrant find-n6 sync` takes it away again (`clarity device revoke` cuts the phone off
+   entirely). Both take any of `backup store store-edit sync`.
+
+A new phone can get it at pairing: `clarity device pair NAME --scopes backup,sync`. The store must be
+seeded first (`clarity store seed`); until then every sync route answers 503 `store_not_seeded`.
+
 ---
 
 ## Look and feel

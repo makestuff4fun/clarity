@@ -672,3 +672,60 @@ Choices (where the pin is silent):
 - `currency` is `string|null` in the schema: null only for a wallet with no currency.
 
 Not verified: den's own group (`/api/v1/clarity/*`, 502 `clarity_auth`, `clarity_down`) is den-fleet's.
+
+# sync-server (`check_sync_server.sh`, 2026-12-11)
+
+Cashew's own sync against the clarity-store: `server/clarity_server/sync_api.py` mounts `/api/v2/sync/` (device
+scope `sync`, from `app.create_app`). Not in docs/store-api.md (unchanged) and not in den's group.
+Run: `bash .den/checks/check_sync_server.sh` (about 45 s). It runs `check_sync_server.py`, then
+`check_store_api.sh` (which runs `server/bin/check`). Every row is made up.
+
+Routes (shaped for SyncBackend listFiles / uploadFile / downloadFile):
+- `POST upload?name=sync-<clientID>.sqlite`, raw SQLite body of at most 64 MiB (declared or streamed: 413
+  `too_large`). It is merged with `store.merge` as the paired device (`by` = its name, sanitised to
+  `[A-Za-z0-9._-]{1,64}`; `sync:<device>` keeps the last-synced time), and only then kept as that device's
+  latest file. Answer `{id, name, modified (ms, server clock), bytes, merged: {table: n, deleted?: n}, conflicts}`.
+  Not schema 48: 409 `schema_mismatch`, nothing merges and the device's previous file stays (merge still sets
+  `store_meta.schema_mismatch`, so store-API writes are 503 until a schema-48 upload from that device). Not
+  SQLite: 400 `not_sqlite`. A name that is not `sync-<1-200 chars without / \\ or controls>.sqlite`, or is
+  `sync-store.sqlite`: 400 `bad_query`.
+- `GET files`: **only the store's snapshot**: `[{id: "store", name: "sync-store.sqlite", modified, bytes}]`.
+  `modified` = the store's last change (newest `store_changes.ts`, else `seeded_at`), in ms; it does not move
+  without a change. `bytes` is the last published snapshot's size (the store file's before the first publish).
+- `GET file/{id}`: `store` re-publishes (`store.publish` to `$CLARITY_DATA/sync/store.sqlite`) when the store
+  changed since the last publish, then sends it. A device file id (`d-<16 hex>`, sha256 of the device name)
+  returns that device's latest upload. Unknown id: 404.
+- Every route is 503 `store_not_seeded` before a seed. Files live in `$CLARITY_DATA/sync/`, their rows in the
+  store's `store_sync_files` (dropped from the published snapshot with the other `store_*` tables).
+- `clarity device grant NAME SCOPE...` / `ungrant NAME SCOPE...` change a live device's scopes in place
+  (no re-pair, next request). An unknown scope or an unknown device: exit 1.
+
+Why other phones' files are not listed: the store is the hub. It holds every device's rows and re-publishes
+their DeleteLogs (store-core choice 3), so the snapshot carries everything. A phone that also took another
+phone's file would apply it with Cashew's incoming-always-wins rule and could undo the store's newer-wins result.
+Known gap with two or more phones: phone B filters the store's rows by `dateTimeModified >= lastSynced(store)`,
+so a row phone A edited offline and uploaded later, stamped before a store change B already pulled, reaches B
+only when it is next edited. With one phone (today) this cannot happen.
+
+store.py change: merge no longer re-adds a row that the store holds a newer DeleteLog for (a phone that has
+not yet downloaded a delete uploads its stale copy first, because `_syncData` uploads before it downloads).
+
+What it pins: scope + grant/ungrant (403 before, 200 after, no re-pair); A uploads a new row and a DeleteLog,
+the store merges both; B lists exactly `sync-store.sqlite`, downloads it (schema 48, no `store_*` tables) and
+sees A's row and delete; an edit and a delete through `/api/v2/store` reach the next snapshot, stamped new
+enough for Cashew's filter (the delete as a type-4 DeleteLog); `modified` moves only on change; B's upload
+records two newer-wins conflicts (B newer wins, den newer wins) and does not resurrect deleted rows; a schema-47
+upload is 409 with nothing merged; bad names, non-SQLite, unknown id; 64 MiB + 1 declared and streamed are 413.
+
+For the app task (phone side):
+- `uploadFile(name, bytes)` -> `POST upload?name=<name>`; `listFiles()` -> `GET files`; `downloadFile(id)` ->
+  `GET file/<id>`; `modifiedTime` = `DateTime.fromMillisecondsSinceEpoch(modified)`.
+- `createSyncBackup` calls `deleteFile` on any listed file named like its own; none is listed, but
+  `deleteFile` should be a quiet no-op for `sync-*` names (deleteBackup shows a snackbar on a throw).
+- `createBackup(deleteOldBackups: true)` also runs `deleteRecentBackups` over `listFiles`; the sync backend
+  must not hand it the store snapshot to delete. The old backup upload (`/api/v1/backups`) is separate.
+- Cashew keys lastSynced by `getDeviceFromSyncBackupFileName`: for `sync-store.sqlite` that is `store.sqlite`.
+- A 409 `schema_mismatch` means the phone runs another schema: say so, do not retry in a loop.
+
+Not verified: no real Clarity app has run this flow; Cashew's merge of the snapshot is checked only by reading
+the downloaded file, not by running `_syncData`.

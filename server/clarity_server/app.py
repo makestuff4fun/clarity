@@ -18,7 +18,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from . import VERSION, backups, chat, db, devices, store_api
+from . import VERSION, backups, chat, db, devices, store_api, sync_api
 from .errors import ApiError
 
 _HTTP_CODES = {400: "bad_input", 401: "unauthorized", 403: "forbidden", 404: "not_found",
@@ -176,8 +176,10 @@ def create_app(db_path: str, data_dir: str, *, clock=time.time, chat_cfg: chat.C
         return {"messages": bridge.list(after, limit)}
 
     # --- the clarity-store: /api/v2/store/ (docs/store-api.md, store_api.py) ----------------
-    store_api.mount(app, need, store_path or os.environ.get("CLARITY_STORE_DB")
-                    or str(Path(db_path).parent / "store.db"))
+    store_path = store_path or os.environ.get("CLARITY_STORE_DB") or str(Path(db_path).parent / "store.db")
+    store_api.mount(app, need, store_path)
+    # --- Cashew's own sync with the store: /api/v2/sync/ (sync_api.py), scope sync ----------
+    sync_api.mount(app, need, store_path, data_dir)
     return app
 
 

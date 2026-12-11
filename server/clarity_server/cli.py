@@ -6,6 +6,8 @@
                                         --qr-file writes it as a PNG or SVG
     clarity device list [--json]
     clarity device revoke NAME          effective on the device's next request
+    clarity device grant NAME SCOPE...  add scopes (backup store store-edit sync) to a paired device
+    clarity device ungrant NAME SCOPE...  take them away; both effective on its next request
     clarity backup run                  snapshot the DB, rsync it and every stored backup off-box
     clarity backup verify               prove the off-box copy is fresh and complete (read-only)
 """
@@ -40,6 +42,10 @@ def main(argv=None) -> int:
     p.add_argument("--json", action="store_true")
     p = dev.add_parser("revoke", help="revoke device NAME (from its next request)")
     p.add_argument("name")
+    for verb, what in (("grant", "give"), ("ungrant", "take away")):
+        p = dev.add_parser(verb, help=f"{what} scopes of the paired device NAME, without pairing again")
+        p.add_argument("name")
+        p.add_argument("scopes", nargs="+", metavar="SCOPE", help=" | ".join(devices.SCOPES))
     bk = sub.add_parser("backup", help="off-box copy to tunnel-bear").add_subparsers(dest="sub", required=True)
     bk.add_parser("run", help="snapshot and rsync to CLARITY_BACKUP_REMOTE")
     bk.add_parser("verify", help="check the remote copy (read-only)")
@@ -143,6 +149,12 @@ def main(argv=None) -> int:
                 print(f"clarity: no live device named {a.name}", file=sys.stderr)
                 return 1
             print(f"revoked {a.name}")
+        elif a.sub in ("grant", "ungrant"):
+            out = getattr(devices, a.sub)(con, a.name, " ".join(a.scopes))
+            if out is None:
+                print(f"clarity: no live device named {a.name}", file=sys.stderr)
+                return 1
+            print(f"{a.name}: {' '.join(out) or '(no scopes)'}")
     except ApiError as e:
         print(f"clarity: {e.message}", file=sys.stderr)
         return 1

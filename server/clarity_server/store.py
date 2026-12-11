@@ -343,6 +343,11 @@ def merge(con, snapshot_path, device: str, last_synced_ms: int | None = None, *,
             if kind == "put":
                 cur = _row(con, table, pk)
                 if cur is None:
+                    # A row the store deleted later than the device's version was last changed stays
+                    # deleted (Cashew gets this by applying the newer DeleteLog after the row).
+                    if con.execute("SELECT 1 FROM delete_logs WHERE entry_pk=? AND type=? AND date_time_modified > ?",
+                                   (pk, DELETE_TYPE_OF[table], payload["date_time_modified"] or 0)).fetchone():
+                        continue
                     _put(con, table, payload)
                     _change(con, table, pk, "add", device, now_ms)
                 elif _same(cur, payload) and cur["date_time_modified"] == payload["date_time_modified"]:

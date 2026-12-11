@@ -1,8 +1,9 @@
 """Per-device auth: a phone pairs once with a one-time code (8 words, ~80 bits, 10 minutes,
 single use, stored as sha256) and gets a 256-bit bearer token, of which only the sha256 is
 stored. Scopes: backup (upload, list and fetch backups), store (read the clarity-store),
-store-edit (write it; needs store too). Revocation takes effect on the
-device's next request."""
+store-edit (write it; needs store too), sync (Cashew's own sync with the store, /api/v2/sync/).
+Scopes can be granted to or taken from a paired device without pairing again (grant, ungrant).
+Revocation and scope changes take effect on the device's next request."""
 import hashlib
 import re
 import secrets
@@ -13,7 +14,7 @@ from urllib.parse import quote
 
 from .errors import ApiError
 
-SCOPES = ("backup", "store", "store-edit")
+SCOPES = ("backup", "store", "store-edit", "sync")
 DEFAULT_SCOPES = "backup"
 CODE_WORDS = 8
 CODE_TTL = 600                 # a pairing code is valid 10 minutes
@@ -150,3 +151,33 @@ def list_devices(con) -> list[dict]:
 
 def revoke(con, name: str) -> bool:
     return con.execute("UPDATE devices SET revoked=1 WHERE name=? AND revoked=0", (name,)).rowcount == 1
+
+
+def _set_scopes(con, name: str, scopes: str, add: bool) -> list[str] | None:
+    """Add (grant) or remove (ungrant) scopes of the live device `name`. -> its scopes now, or None when
+    there is no live device of that name. ApiError(400 bad_scopes) on an unknown scope."""
+    given = parse_scopes(scopes)
+    con.execute("BEGIN IMMEDIATE")
+    try:
+        row = con.execute("SELECT scopes FROM devices WHERE name=? AND revoked=0", (name,)).fetchone()
+        if row is None:
+            con.execute("ROLLBACK")
+            return None
+        have = set(row["scopes"].split())
+        have = have | set(given) if add else have - set(given)
+        out = [s for s in SCOPES if s in have]
+        con.execute("UPDATE devices SET scopes=? WHERE name=?", (" ".join(out), name))
+        con.execute("COMMIT")
+    except BaseException:
+        if con.in_transaction:
+            con.execute("ROLLBACK")
+        raise
+    return out
+
+
+def grant(con, name: str, scopes: str) -> list[str] | None:
+    return _set_scopes(con, name, scopes, True)
+
+
+def ungrant(con, name: str, scopes: str) -> list[str] | None:
+    return _set_scopes(con, name, scopes, False)
