@@ -1,0 +1,47 @@
+title: "Clarity app: Cashew's built-in sync against the store on red, behind a switch that starts OFF, and a release build ready"
+priority: 12
+model: opus
+provider: claude-main
+runaway: {minutes: 180}
+needs: [sync-server]
+context: [budget/lib/struct/syncClient.dart, budget/lib/struct/backend/claritySyncBackend.dart, budget/lib/struct/backend/clarityServer.dart,
+          budget/lib/struct/backend/syncBackend.dart, budget/lib/widgets/accountAndBackup.dart, budget/lib/main.dart, budget/pubspec.yaml,
+          server/clarity_server/store.py, .den/checks/check_sync_server.sh, .den/checks/flutter_common.sh, .den/checks/NOTES.md, README.md, bin/release]
+protected: [.den/tasks/**, .den/project.yaml, .den/setup.sh, .den/checks/check_release_r1.sh, .den/checks/check_self_update.sh,
+            .den/checks/check_app_sync.sh, .den/checks/check_startup.sh, .den/checks/check_server.py, .den/checks/check_store_core.sh,
+            .den/checks/check_store_api.sh, .den/checks/check_sync_server.sh, server/**, docs/store-api.md]
+done_when: bash .den/checks/check_phone_sync.sh
+do: |
+  THE JOB
+  Turn on Clarity's built-in Cashew sync (budget/lib/struct/syncClient.dart) against clarity-server's /api/v2/sync
+  routes (built by the sync-server task: read its NOTES.md section and report first).
+  1. ClaritySyncBackend: listFiles, uploadFile and downloadFile route "sync-*.sqlite" names to /api/v2/sync, and
+     everything else stays on the backups exactly as today. Automatic backups keep working unchanged.
+  2. A switch "Sync with red" in the backup/account settings. It starts OFF, on new installs and on upgrade alike.
+     When it is on and the device is paired, set what _syncData needs (backupSync and the rest) and run sync on app
+     start, on resume, a few seconds after a local edit (debounced), and every 15 minutes while open. Offline or
+     failed: skip quietly and try at the next trigger. A refusal from red (403 because the token lacks `sync`, or 409
+     schema_mismatch) shows one plain message and turns the switch back off. No amount, payee or token is ever logged.
+  3. Bump the version to 5.8.0 with the next build number in budget/pubspec.yaml. Run `bin/release --dry-run` and leave
+     the APK it builds. Do NOT publish. Nothing goes to Brian's phone: he installs and tests it himself when he is back.
+
+  THE WHY
+  Brian said go on 2026-12-10 for one store of his money records on red. The phone keeps its full copy and works
+  offline, and Clarity's own sync carries changes both ways, so a desk mini-app can review and fix the same records.
+  He is away until about 2026-12-12, so the switch starts off and nothing changes on his phone until he turns it on.
+
+  GUARDRAILS
+  - Do not change server/ or the pinned API. The release APK must still bundle libsqlite3.so. Use --enforce-lockfile for
+    pub get. One Flutter/Gradle build at a time.
+  - Never use real data or real tokens in tests. NEVER feed a script through a heredoc. Stage files by name.
+
+  DONE MEANS
+  - `bash .den/checks/check_phone_sync.sh` (yours to write; it must fail on today's tree) exits 0. It covers: Dart tests
+    with a fake server showing that the sync file names route to /api/v2/sync and backups do not, and that the switch
+    defaults off; an end-to-end test where the app's own sync code (two app databases standing in for two phones,
+    driven through syncClient's merge path or as close to it as flutter test allows) syncs through a real clarity-server
+    started with a fake seeded store, so that a row added on phone A appears on phone B, an edit made through
+    /api/v2/store reaches phone A, and a delete travels; and `bin/release --dry-run` producing an APK with libsqlite3.so.
+    Add it to NOTES.md.
+  - Report in 3 bullets: what Brian must do to test it (grant sync, install, turn the switch on), what was not verified on
+    a real phone, and the APK path.
