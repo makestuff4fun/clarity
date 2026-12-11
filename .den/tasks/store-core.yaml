@@ -1,0 +1,66 @@
+title: "clarity-server store-core: the canonical schema-48 store, Cashew's merge in Python, conflicts and the change feed"
+priority: 12
+model: opus
+provider: claude-main
+runaway: {minutes: 180}
+needs: [api-pin]
+context: [docs/store-api.md, server/clarity_server/db.py, server/clarity_server/money.py, server/clarity_server/backup.py,
+          server/clarity_server/backups.py, server/clarity_server/cli.py, server/clarity_server/devices.py,
+          budget/lib/struct/syncClient.dart, budget/lib/database/tables.dart, budget/lib/database/schema_versions.dart,
+          .den/checks/server_common.py, .den/checks/check_server.py, .den/checks/NOTES.md, README.md]
+protected: [.den/tasks/**, .den/project.yaml, .den/setup.sh, .den/checks/check_server.py, .den/checks/check_server_backup.py,
+            .den/checks/check_server_chat.py, .den/checks/check_money_summary.py, .den/checks/server_common.py, budget/**, docs/store-api.md]
+done_when: bash .den/checks/check_store_core.sh
+do: |
+  THE JOB
+  Build the data half of the clarity-store that docs/store-api.md pins (read it first: it is the contract). It lives
+  inside clarity-server (server/clarity_server/, a new module such as store.py). This task adds no HTTP routes; the
+  next task, store-api, adds them on top of what you build.
+  1. CANONICAL DB: a separate SQLite file (CLARITY_STORE_DB, default next to the server DB as store.db), holding
+     Cashew's schema 48 exactly as the phone has it. Take the DDL from a schema-48 database made by the app's own
+     code (the drift schema in budget/lib/database; the restore_v48 test fixtures show the shape), so a phone sync
+     snapshot and the store are the same format. Add the store's own tables beside it, with a store_ prefix:
+     store_changes (seq, table, pk, op, ts, by), store_conflicts (id, table, pk, at, lost json, won json, lost_from,
+     won_from) and store_meta (seeded_at, sync times per device).
+  2. MERGE, a Python port of Cashew's syncClient.dart _syncData: given another schema-48 database (a device's sync
+     snapshot) and that device's last-synced time, take each table's rows with dateTimeModified newer than that time
+     and upsert them where newer wins, then apply its DeleteLogs. Port the table list and order, and any special
+     cases, faithfully from the Dart, and say in NOTES.md where you had to choose. Each row it overwrites that has a
+     different content goes to store_conflicts. Each change it makes goes to store_changes, with by = the device. A
+     snapshot whose schema is not 48 is refused with a named error, and nothing changes.
+  3. WRITES the API will call: add, edit (checked against seen) and delete (which writes a DeleteLog) for
+     transactions and categories, exactly as the pin's rules say (validation, idempotent add, stale, in_use). Each
+     one stamps dateTimeModified and writes store_changes. Restoring a conflict follows the pin too.
+  4. READS the API will call: list (month, wallet, category, q, cursor), one row, month view (reuse money.py's logic
+     where it fits), categories, wallets, budgets, objectives, conflicts, and changes since a seq.
+  5. PUBLISH: write the store as a Cashew sync snapshot that a phone can merge (the same file format the app's
+     createSyncBackup makes), for the phone-sync task later.
+  6. SEED: a CLI `clarity store seed --from PATH` that loads a schema-48 database into an empty store (refusing a
+     store that already has data unless --force) and prints only counts per table, the month range and per-month
+     totals. Add `--newest-backup` to take clarity-server's newest stored backup. Do NOT run it on real data: the
+     managing agent does that on deploy.
+  7. TUNNEL-BEAR COPY: the hourly `clarity backup` also takes a VACUUM INTO snapshot of store.db, using the same
+     retention and the same rsync and verify path as the server DB.
+
+  THE WHY
+  Brian, 2026-12-04: "Having accounting software only on the phone does not seem efficient for review, fixing and
+  analysis." On 2026-12-10 he said go on a single store of his money records on red, with tunnel-bear as the hourly
+  copy, that the phone syncs to through Cashew's own sync, and that a mini-app edits through den. Nothing may be
+  lost silently. That is why conflicts are kept.
+
+  GUARDRAILS
+  - Use made-up data only. Never open, copy or read a real phone database or anything under the server's stored
+    backups. Build your test databases from the app's schema with fake rows.
+  - Do not change budget/, docs/store-api.md or the existing routes and checks. The existing server checks must
+    still pass.
+  - NEVER feed a script through a heredoc: write it to a file. Stage files by name.
+
+  DONE MEANS
+  - `bash .den/checks/check_store_core.sh` (yours to write; it must fail on today's tree) exits 0. It runs the
+    server's existing tests and new pytest tests on fake schema-48 databases covering: seed counts; a merge where the
+    newer row wins and the loser lands in store_conflicts; a DeleteLog applied; a non-48 snapshot refused with
+    nothing changed; add idempotency and 409 exists; a stale edit; a category in_use; the month view's totals per
+    currency matching a hand-computed fixture; changes since a seq; a restore; and the published snapshot reopened
+    as schema 48. Add it to .den/checks/NOTES.md.
+  - Report in 3 bullets: where you departed from Cashew's merge and why, what store-api must call, and what is not
+    verified.
