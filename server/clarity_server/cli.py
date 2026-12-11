@@ -53,9 +53,30 @@ def main(argv=None) -> int:
     p.add_argument("--today", default=None, help="reference local date YYYY-MM-DD")
     p.add_argument("--month", default=None, help="month to export YYYY-MM (default: month before --today)")
     p.add_argument("--out", default=None, help="output path (default $CLARITY_DATA/money/clarity-YYYY-MM.csv)")
+    st = sub.add_parser("store", help="the clarity-store (Cashew schema 48 on red)").add_subparsers(dest="sub", required=True)
+    p = st.add_parser("seed", help="load a schema-48 database into an empty store; prints counts and totals only")
+    src = p.add_mutually_exclusive_group(required=True)
+    src.add_argument("--from", dest="src", metavar="PATH", help="a schema-48 database file")
+    src.add_argument("--newest-backup", action="store_true", help="clarity-server's newest stored backup")
+    p.add_argument("--force", action="store_true", help="replace a store that already has data")
     a = ap.parse_args(argv)
 
     path = default_db()
+    if a.cmd == "store":
+        from . import store
+        try:
+            src_path = a.src
+            if a.newest_backup:
+                src_path, _ = money.newest_backup(path, default_data())
+            con = store.open_store()
+            try:
+                print(json.dumps(store.seed(con, src_path, force=a.force), indent=1))
+            finally:
+                con.close()
+        except (ApiError, money.MoneyError) as e:
+            print(f"clarity store {a.sub}: {getattr(e, 'message', e)}", file=sys.stderr)
+            return 1
+        return 0
     if a.cmd == "backup":
         try:
             print(backup.run(a.sub, path, default_data()))

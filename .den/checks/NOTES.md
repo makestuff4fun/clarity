@@ -547,3 +547,91 @@ unreleased. Run: `bash .den/checks/check_purple_icon.sh` (builds a debug APK).
 
 `check_app_icon.sh` / `app_icon.py` pin the OLD sprout icon's bytes from hanquest-images and now FAIL
 by design. They are protected, so this task left them; the managing agent should retire them.
+
+# store-core (`check_store_core.sh`)
+
+The data half of the clarity-store that `docs/store-api.md` pins: `server/clarity_server/store.py`, plus
+`clarity store seed` and the store's line in `clarity backup`. No HTTP routes; store-api adds them.
+Run: `bash .den/checks/check_store_core.sh`. It needs store.py and the 15 named tests in
+`server/tests/test_store.py`, then runs them, `server/bin/check` and `check_server_backup.py`.
+Every database in it is made up from the v48 DDL.
+
+## The file
+
+`CLARITY_STORE_DB`, or `store.db` beside `CLARITY_DB`. It holds the v48 DDL from `money_fixtures.py`
+(a schema-48 `sqlite_master.sql`), copied into `store.V48_DDL`, and `user_version 48`. Beside it are
+`store_changes`, `store_conflicts` and `store_meta`. store_meta is key/value: `seeded_at`,
+`sync:<device>` (ms), `changes_floor`, `schema_mismatch`. Rows are kept in drift's units (epoch
+**seconds**, 0/1). The API's ms and booleans are made at the edge (`api_transaction` and friends).
+
+## Where the merge departs from Cashew (`_syncData` + `processSyncLogs`)
+
+Ported faithfully:
+- Table order: wallets, categories, budgets, category limits, transactions, titles, scanner
+  templates, objectives, then DeleteLogs.
+- Selection: `dateTimeModified >= lastSynced` or NULL (DeleteLogs: `>=` only).
+- Everything is applied oldest `dateTimeModified` first.
+- A DeleteLog deletes only a row older than itself, except scanner templates, which go
+  unconditionally. Type 8 (Unused) is ignored.
+
+Choices:
+1. **Newer wins, really.** Cashew does `update where older` and then `insertOrReplace` without any
+   condition, so in Cashew the incoming row always wins. The store keeps the newer row. On a tie the
+   incoming row wins, as Cashew's replace does. The losing version always goes to store_conflicts,
+   in both directions (store's version lost, or the device's).
+2. **Conflict = different content and a different last writer.** The pin says "a row someone else
+   changed". The last writer is the newest `store_changes.by` for that row. A row nobody has changed
+   since the seed counts as `seed`, and a phone overwriting `seed` or its own earlier version is not
+   a conflict. A DeleteLog that removes a row someone else changed is recorded with `won: null`. A
+   delete the store refuses (its row is newer) is not recorded: nothing is lost.
+3. **DeleteLogs are kept.** Incoming DeleteLogs are copied into the store's `delete_logs`. In Cashew
+   every device reads every other device's file. With the store as the hub, a phone only ever sees
+   the store's snapshot, so the store must re-publish other devices' deletes.
+4. NULL `dateTimeModified` sorts as 0. Cashew would throw on it (`a.transactionDateTime!`).
+5. **Schema refusal.** A snapshot that is not schema 48 raises `SchemaMismatch` (503
+   `schema_mismatch`) before any row is touched. It does set `store_meta.schema_mismatch`, so
+   writes are refused until a schema-48 merge **from the same device** clears it.
+6. `lastSynced` is compared at drift's resolution (seconds: `ms // 1000`). If no time is given,
+   merge uses `sync:<device>`. After a merge, `sync:<device>` is `synced_ms` (default now).
+
+## Writes
+
+Each write follows the pin's rules (fields, refs, UUID v4 keys, idempotent add, 409
+`stale`/`exists`/`in_use`), stamps `dateTimeModified` and writes `store_changes`. Choices:
+- `max(now, seen + 1)` is stored in seconds, as `max(now_s, ceil((seen+1)/1000))`.
+- An added transaction gets `period_length 1, reoccurrence 3` (what the app writes on ordinary rows),
+  with `original_date_due = date_created`.
+- When an edit changes `amount` and leaves `income` out, `income` follows the sign.
+- A category's `order` is the end of its own list (the same `main_category_pk`).
+- A category with subcategories cannot become one.
+- A delete writes a DeleteLog (type 4 or 1) stamped now.
+- restore writes `lost` back at `max(now, current + 1 s)`, and the current row becomes a new conflict.
+
+## Reads
+
+- **list:** `dateCreated` desc, then `transactionPk` **asc**. The cursor is base64 `[date_s, pk]`.
+  `q` uses SQLite `lower()`, which folds ASCII only.
+- **month:** paid rows in the month, every category, per currency. It does not reuse money.py,
+  whose summary drops category 0 and loans; the pin says Cashew's home screen, i.e. paid rows.
+  `byCategory` is grouped by `category_fk` (the main category).
+- **changes_since:** has no wait (that is store-api's). `prune_changes` drops entries over 30 days
+  old and remembers the floor, which gives 410.
+
+## Publish, seed, backup
+
+- `publish(store, out)` is `VACUUM INTO`, then drop the `store_*` tables and set user_version 48:
+  the whole-DB file that `createSyncBackup` uploads. The test checks that its DDL equals the v48
+  DDL, and that a second store merges it.
+- `clarity store seed --from PATH | --newest-backup [--force]` prints JSON with only
+  `counts`/`months`/`totals`. The source is copied to a temp dir before `ATTACH`, so nothing is ever
+  written beside a stored backup. Seeding writes no `store_changes`.
+- `clarity backup run` also takes `hourly/store-<UTC>.db` and `daily/store-<day>.db` (same retention,
+  same rsync) **only when store.db exists**, so check_server_backup's "exactly one hourly snapshot"
+  still holds. `verify` then also checks the newest remote store snapshot: fresh,
+  `integrity_check`, schema 48.
+
+## Not verified
+
+- No real Clarity app has merged a published snapshot. The format is checked only against the DDL.
+- `--newest-backup` is exercised only on its error path (no stored backups in the fake home).
+- The real `tunnel-bear` rsync is not exercised; a local directory stands in for the remote.

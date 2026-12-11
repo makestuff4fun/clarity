@@ -24,6 +24,9 @@ MAX_AGE = 2 * 3600
 DEFAULT_REMOTE = "tunnel-bear:backups/clarity/"
 HOURLY_RE = re.compile(r"clarity-(\d{8}T\d{6}Z)\.db")
 DAILY_RE = re.compile(r"clarity-(\d{8})\.db")
+# The clarity-store (store.db) rides the same hourly/daily dirs, retention, rsync and verify.
+STORE_HOURLY_RE = re.compile(r"store-(\d{8}T\d{6}Z)\.db")
+STORE_DAILY_RE = re.compile(r"store-(\d{8})\.db")
 
 
 class BackupError(Exception):
@@ -50,14 +53,25 @@ def _prune(d: Path, pattern, keep: int) -> None:
         p.unlink()
 
 
-def snapshot(db_path: str, now: datetime) -> Path:
+def store_path(db_path: str) -> Path:
+    """The clarity-store's file (store.py): CLARITY_STORE_DB, else store.db beside the server DB."""
+    return Path(os.environ.get("CLARITY_STORE_DB") or Path(db_path).parent / "store.db")
+
+
+def _res(prefix: str):
+    if prefix == "clarity":
+        return HOURLY_RE, DAILY_RE
+    return STORE_HOURLY_RE, STORE_DAILY_RE
+
+
+def snapshot(db_path: str, now: datetime, prefix: str = "clarity") -> Path:
     root = local_root()
     hourly, daily = root / "hourly", root / "daily"
     hourly.mkdir(parents=True, exist_ok=True)
     daily.mkdir(parents=True, exist_ok=True)
     if not Path(db_path).is_file():
         raise BackupError(f"no database at {db_path}")
-    target = hourly / f"clarity-{now:%Y%m%dT%H%M%SZ}.db"
+    target = hourly / f"{prefix}-{now:%Y%m%dT%H%M%SZ}.db"
     tmp = hourly / f".tmp-{target.name}"
     tmp.unlink(missing_ok=True)
     con = sqlite3.connect(db_path, timeout=30)
@@ -66,13 +80,14 @@ def snapshot(db_path: str, now: datetime) -> Path:
     finally:
         con.close()
     os.replace(tmp, target)
-    dday = daily / f"clarity-{now:%Y%m%d}.db"
+    dday = daily / f"{prefix}-{now:%Y%m%d}.db"
     if not dday.exists():
         tmpd = daily / f".tmp-{dday.name}"
         shutil.copyfile(target, tmpd)
         os.replace(tmpd, dday)
-    _prune(hourly, HOURLY_RE, KEEP_HOURLY)
-    _prune(daily, DAILY_RE, KEEP_DAILY)
+    hre, dre = _res(prefix)
+    _prune(hourly, hre, KEEP_HOURLY)
+    _prune(daily, dre, KEEP_DAILY)
     return target
 
 
@@ -163,14 +178,49 @@ def verify(db_path: str, now: float) -> str:
         line = f"remote_backups={len(shas) - len(bad)} snapshot={name}"
         if bad:
             raise BackupError(f"remote backups/: {'; '.join(bad)}; {line} of {len(shas)}")
+    if store_path(db_path).is_file():
+        line += f" store_snapshot={_verify_store(now)}"
     return line
+
+
+def _verify_store(now: float) -> str:
+    """The store's newest remote hourly snapshot: present, fresh, integrity_check ok, schema 48."""
+    names = _list_remote("hourly", STORE_HOURLY_RE)
+    if not names:
+        raise BackupError(f"remote {remote()}hourly/ has no store snapshots")
+    name = names[-1]
+    taken = datetime.strptime(STORE_HOURLY_RE.fullmatch(name).group(1), "%Y%m%dT%H%M%SZ") \
+        .replace(tzinfo=timezone.utc).timestamp()
+    if now - taken > MAX_AGE:
+        raise BackupError(f"stale remote: newest store snapshot {name} is {(now - taken) / 3600:.1f} h old")
+    with tempfile.TemporaryDirectory(prefix="clarity-verify-store-") as td:
+        _rsync("-t", remote() + "hourly/" + name, td + "/")
+        snap = Path(td) / name
+        if not snap.is_file() or snap.stat().st_size == 0:
+            raise BackupError(f"remote store snapshot {name} is empty")
+        try:
+            con = _open_ro(snap)
+            try:
+                res = con.execute("PRAGMA integrity_check").fetchone()[0]
+                ver = con.execute("PRAGMA user_version").fetchone()[0]
+            finally:
+                con.close()
+        except sqlite3.DatabaseError as e:
+            raise BackupError(f"remote store snapshot {name} unreadable: {e}")
+        if res != "ok" or ver != 48:
+            raise BackupError(f"remote store snapshot {name}: integrity_check {res}, schema {ver}")
+    return name
 
 
 def run(cmd: str, db_path: str, data_dir: str) -> str:
     if cmd == "run":
-        s = snapshot(db_path, datetime.now(timezone.utc))
+        now = datetime.now(timezone.utc)
+        s = snapshot(db_path, now)
+        extra = ""
+        if store_path(db_path).is_file():
+            extra = f" store_snapshot={snapshot(str(store_path(db_path)), now, prefix='store').name}"
         push(data_dir)
-        return f"snapshot={s.name} pushed to {remote()}"
+        return f"snapshot={s.name}{extra} pushed to {remote()}"
     if cmd == "verify":
         return f"verified: {verify(db_path, time.time())}"
     raise BackupError(f"unknown backup command {cmd}")
