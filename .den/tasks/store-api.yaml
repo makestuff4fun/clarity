@@ -1,0 +1,46 @@
+title: "clarity-server store-api: the /api/v2/store routes exactly as docs/store-api.md pins them"
+priority: 12
+model: opus
+provider: claude-main
+runaway: {minutes: 150}
+needs: [store-core]
+context: [docs/store-api.md, server/clarity_server/app.py, server/clarity_server/devices.py, server/clarity_server/errors.py,
+          server/clarity_server/cli.py, .den/checks/server_common.py, .den/checks/check_server.py, .den/checks/NOTES.md, README.md]
+protected: [.den/tasks/**, .den/project.yaml, .den/setup.sh, .den/checks/check_server.py, .den/checks/check_server_backup.py,
+            .den/checks/check_server_chat.py, .den/checks/check_money_summary.py, .den/checks/server_common.py,
+            .den/checks/check_store_core.sh, budget/**, docs/store-api.md]
+done_when: bash .den/checks/check_store_api.sh
+do: |
+  THE JOB
+  Put the store module that store-core built behind HTTP, at /api/v2/store/ in clarity-server, exactly as
+  docs/store-api.md pins it: every route, query, body, answer shape and error code, and nothing more.
+  - Scopes: add `store` and `store-edit` to devices.SCOPES (`backup` stays as it is). GETs need store; POST and DELETE
+    also need store-edit (403 missing_scope).
+  - Body cap 64 KiB (413 too_large). The pin's 400 codes (bad_query for an unknown query name, bad_id, bad_json,
+    bad_field, bad_ref). 409 stale and exists carry `current` beside `error`. 410 gone for an old since. 503
+    store_not_seeded and schema_mismatch.
+  - changes?since&wait: long-poll up to 25 s on a condition that every write notifies, with at most 16 waiters (the
+    17th is answered as wait=0). There must be no busy polling.
+  - X-Clarity-Actor: validate it, then use it as `by` in changes and conflicts.
+  - Cache-Control: no-store on every answer.
+  - README.md: a short section on the store, how to mint den's token (`clarity device pair den --scopes
+    store,store-edit`) and where den keeps it.
+  Also write a JSON Schema for every answer shape in the pin (server/clarity_server/store_schema.json) so den-fleet
+  and den-desk can test their stubs against it.
+
+  THE WHY
+  Four agents (den-fleet's den group `clarity`, den-app's phone host, den-desk's host and mini-app) build to the pinned
+  API. Brian said go on 2026-12-10 for a Clarity mini-app that reviews, fixes and analyses his money records on the
+  desk and the phone.
+
+  GUARDRAILS
+  - Do not change the pin. If the pin is wrong or cannot be built as written, stop and say exactly where, in your report.
+  - Use made-up data only; never read real backups. Do not change budget/. The existing checks must keep passing.
+  - NEVER feed a script through a heredoc. Stage files by name.
+
+  DONE MEANS
+  - `bash .den/checks/check_store_api.sh` (yours to write; it must fail on today's tree) exits 0. It runs the server
+    with a fake seeded store and calls every route in the pin through HTTP with a store+store-edit token, a store-only
+    token and no token: each answer validates against store_schema.json, each error code in the pin's table is hit at
+    least once, a waiting changes call wakes on an edit within a second, and a 65 KiB body is 413. Add it to NOTES.md.
+  - Report in 2 bullets: anything in the pin you found hard or ambiguous, and the exact token-mint steps for den.
