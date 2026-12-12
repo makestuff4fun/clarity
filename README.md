@@ -151,6 +151,20 @@ needs the device scope `sync`. A phone that is already paired gets it without pa
 A new phone can get it at pairing: `clarity device pair NAME --scopes backup,sync`. The store must be
 seeded first (`clarity store seed`); until then every sync route answers 503 `store_not_seeded`.
 
+### The off-box copy on tunnel-bear (`clarity backup`)
+
+`clarity-backup.timer` runs `clarity backup run` and then `clarity backup verify` every hour. Each
+verify fetches the newest hourly snapshot of `clarity.db` and of `store.db` and checks that each is at
+most 2 h old, passes `integrity_check` and (the store) is schema 48. For `backups/` it lists the remote
+once and checks that every stored backup is there with the size it had when last verified. It fetches
+and hashes only the backups it has not verified yet, plus any whose size changed. Verified hashes are
+kept in `~/backups/clarity/verify-ledger.json`, one entry per remote. Once a week, or with
+`clarity backup verify --full`, it fetches and re-hashes every stored backup, which catches a
+same-size corruption. Every rsync call retries a dropped link (rc 255, 12, 30, 35) 3 times with a
+short backoff. A failure says which kind it was: `link to tunnel-bear dropped` (try again later; this
+says nothing about the data) or `off-box copy wrong or missing` (a real problem: a wrong hash, or a
+file absent from a listing that succeeded). Verify never writes to the remote.
+
 ---
 
 ## Look and feel

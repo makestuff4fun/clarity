@@ -773,3 +773,44 @@ Choices:
 Not verified: no real phone has run it. The e2e test drives the backend and `_syncData`'s pull/merge path,
 not `_syncData` itself (it needs a BuildContext, path_provider and the loading widgets); the switch UI, the
 timers and the lifecycle triggers are not exercised by any test.
+
+# backup-verify (`check_backup_verify.sh`, 2026-12-12)
+
+Files: `check_backup_verify.sh` (runs the scenarios, then the protected `check_server_backup.py`, which runs
+`server/bin/check`), `check_backup_verify.py` (the scenarios), `fake_rsync/rsync` (put first on PATH: logs
+each call to `$FAKE_RSYNC_LOG`, then runs the real rsync, except that while `$FAKE_RSYNC_STATE` holds a count
+above 0, a call containing `$FAKE_RSYNC_MATCH` exits 255 instead. A dropped `--files-from` fetch copies the
+first half of its list before it exits). The remote is a temp folder. Nothing touches tunnel-bear. About 15 s
+plus the server-backup check.
+
+## Pins
+- After a first verify (6 backups fetched, `fetched_backups=6`), a second verify prints `fetched_backups=0`,
+  makes no `--files-from` call and lists `backups/` exactly once. A new backup gives `fetched_backups=1`.
+- `backup run` with 2 dropped calls, verify with 2 dropped listings, and `verify --full` with a fetch cut off
+  halfway all exit 0. The retry of the cut-off fetch completes it, and all 7 backups count as fetched.
+- A drop that persists (fetch, listing, push) exits non-zero and says `link to tunnel-bear dropped`. The
+  verify messages never say `missing` or `off-box copy wrong or missing`. This also holds with no ledger,
+  which is the 2026-12-12 10:50 case.
+- A verified file removed from the remote, with a dropped listing first, fails with
+  `off-box copy wrong or missing` and `<sha>.sqlite missing`. A verified file rewritten at a different size
+  fails with `does not hash`. The size changed, so it is fetched again. A file that failed its hash leaves
+  the ledger and is fetched on the next run.
+- A same-size corruption of a verified file passes the hourly verify (`fetched_backups=0`, by design) and
+  fails `verify --full`. On a good remote, `--full` prints `full_rehash=forced fetched_backups=7` and
+  records `full_at`. With `full_at` set 8 days back, the next plain verify prints `full_rehash=weekly` and
+  fetches all 7. The verify after that fetches 0.
+- Across every verify above, the remote tree (names, sizes, mtimes) is unchanged.
+
+## Choices
+- Ledger: `$CLARITY_BACKUP_DIR/verify-ledger.json`, keyed by the remote string:
+  `{remote: {"full_at": ts, "verified": {sha: {"size", "at"}}}}`. It sits outside `hourly/` and `daily/`,
+  so it is never pushed. Keying by remote means a different remote, such as the protected check's broken
+  copies, starts with no ledger and gets a full fetch.
+- Full re-hash: on `--full`, or when `full_at` is 7 days old. `full_at` moves only when a full run finds
+  nothing wrong. A full run that the link cuts off is tried again the next hour.
+- Retries: `CLARITY_BACKUP_RETRIES` (default 3) after the first try. The backoff before retry i is
+  `CLARITY_BACKUP_BACKOFF` (default 5 s) times i, so 5, 10 and 15 s. Only rc 255, 12, 30 and 35 are
+  retried. Anything else, such as rc 23 on a listing of a directory that does not exist, is reported at
+  once as `off-box copy wrong or missing`. A hash mismatch, or a name absent from a listing that
+  succeeded, is never retried.
+- A retried fetch reuses its temp folder, so rsync skips the files the dropped attempt already got.

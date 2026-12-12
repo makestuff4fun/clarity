@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Fake rsync for check_backup_verify.py: logs each call, then runs the real rsync, except that while
+# $FAKE_RSYNC_STATE holds a count > 0 a call whose arguments contain $FAKE_RSYNC_MATCH (default: any)
+# drops the "connection" instead: rc 255 like ssh dying. A --files-from fetch that drops copies the
+# first half of its list first, as a transfer cut off mid-way would.
+set -uo pipefail
+args="$*"
+[ -n "${FAKE_RSYNC_LOG:-}" ] && printf '%s\n' "$args" >> "$FAKE_RSYNC_LOG"
+n=0
+[ -n "${FAKE_RSYNC_STATE:-}" ] && [ -f "$FAKE_RSYNC_STATE" ] && n=$(cat "$FAKE_RSYNC_STATE")
+if [ "$n" -gt 0 ] && [[ "$args" == *"${FAKE_RSYNC_MATCH:-}"* ]]; then
+  echo $((n - 1)) > "$FAKE_RSYNC_STATE"
+  out=()
+  half=""
+  for a in "$@"; do
+    if [[ "$a" == --files-from=* ]]; then
+      lst="${a#--files-from=}"
+      half="$lst.half"
+      total=$(wc -l < "$lst")
+      head -n $(( (total + 1) / 2 )) "$lst" > "$half"
+      out+=("--files-from=$half")
+    else
+      out+=("$a")
+    fi
+  done
+  [ -n "$half" ] && "$FAKE_RSYNC_REAL" "${out[@]}" >/dev/null 2>&1
+  echo "rsync: connection unexpectedly closed (0 bytes received so far) [Receiver]" >&2
+  echo "rsync error: unexplained error (code 255) at io.c(232) [Receiver=3.2.7]" >&2
+  exit 255
+fi
+exec "$FAKE_RSYNC_REAL" "$@"

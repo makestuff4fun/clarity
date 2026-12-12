@@ -10,6 +10,7 @@
     clarity device ungrant NAME SCOPE...  take them away; both effective on its next request
     clarity backup run                  snapshot the DB, rsync it and every stored backup off-box
     clarity backup verify               prove the off-box copy is fresh and complete (read-only)
+    clarity backup verify --full        ... and fetch and re-hash every stored backup (weekly anyway)
 """
 import argparse
 import json
@@ -48,7 +49,8 @@ def main(argv=None) -> int:
         p.add_argument("scopes", nargs="+", metavar="SCOPE", help=" | ".join(devices.SCOPES))
     bk = sub.add_parser("backup", help="off-box copy to tunnel-bear").add_subparsers(dest="sub", required=True)
     bk.add_parser("run", help="snapshot and rsync to CLARITY_BACKUP_REMOTE")
-    bk.add_parser("verify", help="check the remote copy (read-only)")
+    p = bk.add_parser("verify", help="check the remote copy (read-only)")
+    p.add_argument("--full", action="store_true", help="fetch and re-hash every stored backup (also done weekly)")
     mn = sub.add_parser("money", help="read-only monthly summary and CSV export from the newest backup").add_subparsers(dest="sub", required=True)
     p = mn.add_parser("summary", help="build the monthly money summary JSON")
     p.add_argument("--device", default=None, help="use the newest backup from this device")
@@ -85,7 +87,7 @@ def main(argv=None) -> int:
         return 0
     if a.cmd == "backup":
         try:
-            print(backup.run(a.sub, path, default_data()))
+            print(backup.run(a.sub, path, default_data(), full=getattr(a, "full", False)))
         except backup.BackupError as e:
             print(f"clarity backup {a.sub}: {e}", file=sys.stderr)
             return 1

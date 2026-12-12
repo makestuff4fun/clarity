@@ -6,8 +6,15 @@ Stored backup blobs are never deleted or rewritten, locally or remotely.
     CLARITY_BACKUP_DIR     local root (default ~/backups/clarity): hourly/, daily/
     CLARITY_BACKUP_REMOTE  any rsync destination (default tunnel-bear:backups/clarity/):
                            hourly/ and daily/ mirror the local retention; backups/ only grows
+    CLARITY_BACKUP_RETRIES each rsync retries a dropped link (rc 255/12/30/35) this many times (default 3)
+    CLARITY_BACKUP_BACKOFF seconds before the first retry, growing linearly (default 5)
+
+verify keeps a local ledger ($CLARITY_BACKUP_DIR/verify-ledger.json, per remote) of the stored backups it
+has fetched and hashed; later runs check those by presence and size from one listing and fetch only new
+ones. Every stored backup is fetched and re-hashed weekly, or on `clarity backup verify --full`.
 """
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -91,11 +98,39 @@ def snapshot(db_path: str, now: datetime, prefix: str = "clarity") -> Path:
     return target
 
 
-def _rsync(*args) -> subprocess.CompletedProcess:
-    p = subprocess.run(["rsync", *args], capture_output=True, text=True)
-    if p.returncode != 0:
-        raise BackupError(f"rsync {' '.join(args)} failed rc {p.returncode}: {p.stderr.strip()}")
-    return p
+# rsync exit codes that mean the link dropped (ssh died, socket I/O, timeouts), not a wrong copy.
+LINK_RCS = {255, 12, 30, 35}
+LINK = "link to tunnel-bear dropped"
+WRONG = "off-box copy wrong or missing"
+# A full re-hash of every stored backup on the remote, at most this far apart (or on `verify --full`).
+FULL_EVERY = 7 * 86400
+LEDGER = "verify-ledger.json"
+
+
+class LinkError(BackupError):
+    """The link to the remote dropped and stayed down through every retry. Not data loss."""
+
+
+def _tries() -> int:
+    return 1 + int(os.environ.get("CLARITY_BACKUP_RETRIES") or 3)
+
+
+def _backoff(i: int) -> None:
+    time.sleep(float(os.environ.get("CLARITY_BACKUP_BACKOFF") or 5) * (i + 1))
+
+
+def _rsync(*args, ok=(0,)) -> subprocess.CompletedProcess:
+    """rsync with retries on a dropped link. A non-link failure is raised at once, never retried."""
+    n = _tries()
+    for i in range(n):
+        p = subprocess.run(["rsync", *args], capture_output=True, text=True)
+        if p.returncode in ok:
+            return p
+        if p.returncode not in LINK_RCS:
+            raise BackupError(f"rsync {' '.join(args)} failed rc {p.returncode}: {p.stderr.strip()}")
+        if i + 1 < n:
+            _backoff(i)
+    raise LinkError(f"{LINK}: rsync {' '.join(args)} rc {p.returncode} after {n} tries: {p.stderr.strip()}")
 
 
 def push(data_dir: str) -> None:
@@ -111,32 +146,82 @@ def push(data_dir: str) -> None:
            f"{src}/", remote() + "backups/")
 
 
-def _list_remote(sub: str, pattern) -> list[str]:
-    listing = _rsync("--list-only", remote() + sub + "/").stdout
-    names = []
-    for line in listing.splitlines():
-        parts = line.split()
-        if parts and not line.startswith("d") and pattern.fullmatch(parts[-1]):
-            names.append(parts[-1])
-    return sorted(names)
-
-
-def verify(db_path: str, now: float) -> str:
-    """Prove the remote holds a fresh, sound snapshot and every stored backup. Read-only on the
-    remote. -> the summary line; BackupError on any failure."""
-    if not Path(db_path).is_file():
-        raise BackupError(f"no database at {db_path}")
+def _listing(sub: str) -> dict[str, int]:
+    """name -> size of the regular files in remote sub/ (one rsync --list-only). A link drop raises
+    LinkError; a listing that fails otherwise (no such directory) is a wrong copy."""
     try:
-        names = _list_remote("hourly", HOURLY_RE)
+        out = _rsync("--list-only", remote() + sub + "/").stdout
+    except LinkError:
+        raise
     except BackupError as e:
-        raise BackupError(f"cannot list remote hourly/: {e}")
+        raise BackupError(f"{WRONG}: cannot list remote {sub}/: {e}")
+    files = {}
+    for line in out.splitlines():
+        parts = line.split()
+        if len(parts) >= 5 and line.startswith("-"):
+            files[parts[-1]] = int(re.sub(r"\D", "", parts[1]) or 0)
+    return files
+
+
+def _list_remote(sub: str, pattern) -> list[str]:
+    return sorted(n for n in _listing(sub) if pattern.fullmatch(n))
+
+
+def _ledger_path() -> Path:
+    return local_root() / LEDGER
+
+
+def _load_ledger() -> dict:
+    """Per remote: {"full_at": ts, "verified": {sha: {"size": n, "at": ts}}}. Kept locally, never pushed."""
+    p = _ledger_path()
+    try:
+        d = json.loads(p.read_text())
+    except (OSError, ValueError):
+        d = {}
+    e = d.setdefault(remote(), {})
+    e.setdefault("full_at", 0)
+    e.setdefault("verified", {})
+    return d
+
+
+def _save_ledger(d: dict) -> None:
+    p = _ledger_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_name(f".tmp-{p.name}")
+    tmp.write_text(json.dumps(d, indent=1, sort_keys=True))
+    os.replace(tmp, p)
+
+
+def _fetch_snapshot(name: str, td: str, what: str) -> Path:
+    _rsync("-t", remote() + "hourly/" + name, td + "/")
+    snap = Path(td) / name
+    if not snap.is_file() or snap.stat().st_size == 0:
+        raise BackupError(f"{WRONG}: remote {what} {name} is empty")
+    return snap
+
+
+def _newest(names: list[str], pattern, what: str, now: float) -> str:
     if not names:
-        raise BackupError(f"remote {remote()}hourly/ has no snapshots")
+        raise BackupError(f"{WRONG}: remote {remote()}hourly/ has no {what}s")
     name = names[-1]
-    taken = datetime.strptime(HOURLY_RE.fullmatch(name).group(1), "%Y%m%dT%H%M%SZ") \
+    taken = datetime.strptime(pattern.fullmatch(name).group(1), "%Y%m%dT%H%M%SZ") \
         .replace(tzinfo=timezone.utc).timestamp()
     if now - taken > MAX_AGE:
-        raise BackupError(f"stale remote: newest snapshot {name} is {(now - taken) / 3600:.1f} h old")
+        raise BackupError(f"{WRONG}: stale remote: newest {what} {name} is {(now - taken) / 3600:.1f} h old")
+    return name
+
+
+def verify(db_path: str, now: float, full: bool = False) -> str:
+    """Prove the remote holds a fresh, sound snapshot and every stored backup. Read-only on the
+    remote. -> the summary line; BackupError (LinkError for a dropped link) on any failure.
+
+    Each run fetches the newest hourly snapshots and only the stored backups not yet in the local
+    ledger (or whose remote size changed); the rest are checked for presence and size from one
+    listing. A full re-hash of every stored backup runs on --full or when the last one is FULL_EVERY old."""
+    if not Path(db_path).is_file():
+        raise BackupError(f"no database at {db_path}")
+    hourly = _listing("hourly")
+    name = _newest(sorted(n for n in hourly if HOURLY_RE.fullmatch(n)), HOURLY_RE, "snapshot", now)
 
     live = _open_ro(db_path)
     try:
@@ -144,11 +229,14 @@ def verify(db_path: str, now: float) -> str:
     finally:
         live.close()
 
+    ledger = _load_ledger()
+    entry = ledger[remote()]
+    known = entry["verified"]
+    if not full and now - entry["full_at"] >= FULL_EVERY:
+        full = "weekly"
+    fetched = 0
     with tempfile.TemporaryDirectory(prefix="clarity-verify-") as td:
-        _rsync("-t", remote() + "hourly/" + name, td + "/")
-        snap = Path(td) / name
-        if not snap.is_file() or snap.stat().st_size == 0:
-            raise BackupError(f"remote snapshot {name} is empty")
+        snap = _fetch_snapshot(name, td, "snapshot")
         try:
             con = _open_ro(snap)
             try:
@@ -156,48 +244,61 @@ def verify(db_path: str, now: float) -> str:
             finally:
                 con.close()
         except sqlite3.DatabaseError as e:
-            raise BackupError(f"remote snapshot {name} unreadable: {e}")
+            raise BackupError(f"{WRONG}: remote snapshot {name} unreadable: {e}")
         if res != "ok":
-            raise BackupError(f"remote snapshot {name} integrity_check: {res}")
+            raise BackupError(f"{WRONG}: remote snapshot {name} integrity_check: {res}")
 
-        bad = []
+        bad, want = [], []
         if shas:
+            listed = _listing("backups")
+            for s in shas:
+                f = f"{s}.sqlite"
+                if f not in listed:
+                    bad.append(f"{f} missing")
+                elif full or s not in known or known[s].get("size") != listed[f]:
+                    want.append(s)
+        if want:
             bdir = Path(td) / "backups"
             bdir.mkdir()
             list_file = Path(td) / "backups.lst"
-            list_file.write_text("".join(f"{s}.sqlite\n" for s in shas))
-            # Missing files make rsync exit 23; the per-file hash check below reports them.
-            subprocess.run(["rsync", "-t", f"--files-from={list_file}", remote() + "backups/", f"{bdir}/"],
-                           capture_output=True, text=True)
-            for s in shas:
+            list_file.write_text("".join(f"{s}.sqlite\n" for s in want))
+            # A retry after a drop reuses bdir, so rsync skips what the dropped attempt already got.
+            try:
+                _rsync("-t", f"--files-from={list_file}", remote() + "backups/", f"{bdir}/")
+            except LinkError as e:
+                got = sum(1 for s in want if (bdir / f"{s}.sqlite").is_file())
+                raise LinkError(f"{e} (fetched {got} of {len(want)} backups before the drop; "
+                                "none of this says the off-box copy is wrong)")
+            for s in want:
                 f = bdir / f"{s}.sqlite"
                 if not f.is_file():
                     bad.append(f"{s}.sqlite missing")
-                elif hashlib.sha256(f.read_bytes()).hexdigest() != s:
+                    continue
+                fetched += 1
+                if hashlib.sha256(f.read_bytes()).hexdigest() != s:
                     bad.append(f"{s}.sqlite does not hash to its name")
+                    known.pop(s, None)
+                else:
+                    known[s] = {"size": f.stat().st_size, "at": now}
+        if want or (full and not bad):
+            if full and not bad:
+                entry["full_at"] = now
+            _save_ledger(ledger)
         line = f"remote_backups={len(shas) - len(bad)} snapshot={name}"
         if bad:
-            raise BackupError(f"remote backups/: {'; '.join(bad)}; {line} of {len(shas)}")
+            raise BackupError(f"{WRONG}: remote backups/: {'; '.join(bad)}; {line} of {len(shas)}")
     if store_path(db_path).is_file():
-        line += f" store_snapshot={_verify_store(now)}"
-    return line
+        line += f" store_snapshot={_verify_store(now, hourly)}"
+    rehash = {False: "no", True: "forced", "weekly": "weekly"}[full]
+    return f"{line} fetched_backups={fetched} full_rehash={rehash}"
 
 
-def _verify_store(now: float) -> str:
+def _verify_store(now: float, hourly: dict) -> str:
     """The store's newest remote hourly snapshot: present, fresh, integrity_check ok, schema 48."""
-    names = _list_remote("hourly", STORE_HOURLY_RE)
-    if not names:
-        raise BackupError(f"remote {remote()}hourly/ has no store snapshots")
-    name = names[-1]
-    taken = datetime.strptime(STORE_HOURLY_RE.fullmatch(name).group(1), "%Y%m%dT%H%M%SZ") \
-        .replace(tzinfo=timezone.utc).timestamp()
-    if now - taken > MAX_AGE:
-        raise BackupError(f"stale remote: newest store snapshot {name} is {(now - taken) / 3600:.1f} h old")
+    name = _newest(sorted(n for n in hourly if STORE_HOURLY_RE.fullmatch(n)), STORE_HOURLY_RE,
+                   "store snapshot", now)
     with tempfile.TemporaryDirectory(prefix="clarity-verify-store-") as td:
-        _rsync("-t", remote() + "hourly/" + name, td + "/")
-        snap = Path(td) / name
-        if not snap.is_file() or snap.stat().st_size == 0:
-            raise BackupError(f"remote store snapshot {name} is empty")
+        snap = _fetch_snapshot(name, td, "store snapshot")
         try:
             con = _open_ro(snap)
             try:
@@ -206,13 +307,13 @@ def _verify_store(now: float) -> str:
             finally:
                 con.close()
         except sqlite3.DatabaseError as e:
-            raise BackupError(f"remote store snapshot {name} unreadable: {e}")
+            raise BackupError(f"{WRONG}: remote store snapshot {name} unreadable: {e}")
         if res != "ok" or ver != 48:
-            raise BackupError(f"remote store snapshot {name}: integrity_check {res}, schema {ver}")
+            raise BackupError(f"{WRONG}: remote store snapshot {name}: integrity_check {res}, schema {ver}")
     return name
 
 
-def run(cmd: str, db_path: str, data_dir: str) -> str:
+def run(cmd: str, db_path: str, data_dir: str, full: bool = False) -> str:
     if cmd == "run":
         now = datetime.now(timezone.utc)
         s = snapshot(db_path, now)
@@ -222,5 +323,5 @@ def run(cmd: str, db_path: str, data_dir: str) -> str:
         push(data_dir)
         return f"snapshot={s.name}{extra} pushed to {remote()}"
     if cmd == "verify":
-        return f"verified: {verify(db_path, time.time())}"
+        return f"verified: {verify(db_path, time.time(), full=full)}"
     raise BackupError(f"unknown backup command {cmd}")
