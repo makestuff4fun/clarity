@@ -1,0 +1,53 @@
+title: "clarity backup: verify stops re-downloading every backup every hour, and survives a dropped link to tunnel-bear"
+priority: 10
+model: opus
+provider: claude-main
+runaway: {minutes: 120}
+needs: []
+context: [server/clarity_server/backup.py, server/clarity_server/cli.py, deploy/clarity-backup.service, deploy/clarity-backup.timer,
+          .den/checks/check_server_backup.py, .den/checks/check_store_core.sh, .den/checks/NOTES.md, README.md]
+protected: [.den/tasks/**, .den/project.yaml, .den/setup.sh, .den/checks/check_server.py, .den/checks/check_server_backup.py,
+            .den/checks/check_server_chat.py, .den/checks/check_money_summary.py, .den/checks/server_common.py,
+            .den/checks/check_store_core.sh, .den/checks/check_store_api.sh, .den/checks/check_sync_server.sh, budget/**, docs/store-api.md]
+done_when: bash .den/checks/check_backup_verify.sh
+do: |
+  THE JOB
+  `clarity backup` (server/clarity_server/backup.py), run hourly by clarity-backup.timer on red, pushes snapshots to
+  tunnel-bear and then verifies the off-box copy. The verify step fetches EVERY stored backup in backups/ (69 now, and the
+  number only grows) back over the link each hour and hashes them all. The link to tunnel-bear (ssh, across the border)
+  drops often. The journal for 2026-12-12 shows it:
+  - Runs at 01:00, 02:00, 05:00, 06:00 and 08:00 failed with `rsync ... rc 255: connection unexpectedly closed` on the
+    push or on the listing.
+  - After red rebooted at about 10:50, verify reported "remote_backups=0 ... of 69", and at 11:00 "remote_backups=26 of
+    69". The push had succeeded both times. The verify's bulk fetch was cut short, and every file it did not get counted
+    as "missing". That reads as off-box data loss when it is not.
+  Make it robust and cheap:
+  1. Verify fetches and hashes only what has not been verified yet: the newest hourly and store snapshots, and backups/
+     files whose sha256 is not in a local "verified" ledger. For files already verified it checks presence and size from
+     one `rsync --list-only` listing. Once a week (or with --full) it does a full re-hash; choose how and write it down.
+  2. Each rsync call (push, list and fetch) retries a dropped connection (rc 255, 12, 30, 35) a few times with a short
+     backoff before failing. A real mismatch (wrong hash, or a file absent from a listing that succeeded) is never retried
+     away.
+  3. Failure messages say which kind it was: "link to tunnel-bear dropped" versus "off-box copy wrong or missing", so a
+     dropped link never reads as data loss again. A run whose push and verify both fail only on the link exits non-zero,
+     as now.
+  4. README.md: one paragraph on what verify checks and how often.
+
+  THE WHY
+  The backups on tunnel-bear are the off-box copy of Brian's money records and now of the clarity-store too. A verify that
+  cries "missing" on a flaky link hides a real loss when one comes, and re-pulling everything every hour gets slower and
+  flakier as backups/ grows.
+
+  GUARDRAILS
+  - Never delete or rewrite anything on the remote or in local backups/ (the existing rule). Verify never writes to the
+    remote.
+  - Test against local folders and a fake rsync that drops connections. Never touch the real tunnel-bear or real backups.
+  - All existing checks must keep passing. NEVER feed a script through a heredoc, not even a short one: write it to a file.
+    Stage files by name.
+
+  DONE MEANS
+  - `bash .den/checks/check_backup_verify.sh` (yours to write; it must fail on today's tree) exits 0. It covers: a second
+    verify fetching no already-verified backups; a dropped connection retried and then succeeding; a persistent drop
+    reported as "link to tunnel-bear dropped", not "missing"; a really absent or corrupted remote file still caught; and
+    the full re-hash path. Add it to NOTES.md.
+  - Report in 2 bullets: what one hourly run now transfers, and the full-check schedule.
