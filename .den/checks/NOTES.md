@@ -832,5 +832,9 @@ Run: `bash .den/checks/check_release_build.sh` (long: two clean `bin/release --d
   libflutter.so (arm64-v8a required), and that aapt2 shows pubspec's versionName/versionCode. Then a lock rewritten
   to name pub.dev must make bin/release fail with `LOCK_WOULD_CHANGE` and write no APK. Does not source
   flutter_common.sh (it exports PUB_HOSTED_URL).
+- **Load flake:** the first acceptance run failed its second build after 11 min with
+  `:app_links:verifyReleaseResources ... AAPT2 ... Daemon #12: Link timed out, attempting to stop daemon`
+  (red under load; gradle daemon log `~/.gradle/daemon/8.14.3/daemon-1152703.out.log`). The check caps Gradle
+  at `-Dorg.gradle.workers.max=8` and retries a build once, only when the log shows an AAPT2 timeout.
 - No dependency or app change, so the version stays 5.8.0+424. stash@{0} (a pub.dev lock, local_auth_android 2.3.0,
   40 version changes) was not the lock that built on 2026-12-11; that build used the committed cn lock.

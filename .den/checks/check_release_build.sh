@@ -15,6 +15,8 @@ LOCK="$ROOT/budget/pubspec.lock"
 export PATH="$HOME/flutter/bin:$HOME/.local/bin:$PATH"
 export ANDROID_HOME=${ANDROID_HOME:-$HOME/android-sdk}
 export GRADLE_OPTS=${GRADLE_OPTS:--Dorg.gradle.caching=false}
+# Fewer parallel workers, so the AAPT2 daemons are not starved when red is busy (see run_release).
+case "$GRADLE_OPTS" in *org.gradle.workers.max*) ;; *) GRADLE_OPTS="$GRADLE_OPTS -Dorg.gradle.workers.max=8" ;; esac
 unset ALL_PROXY all_proxy
 BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
 die() { echo "FAIL: $*" >&2; exit 1; }
@@ -51,8 +53,17 @@ run_release() {   # run_release LABEL ENV...
     local label=$1; shift
     echo "== $label: bin/release --dry-run"
     rm -rf "$T/out-$label"
-    env "$@" bash "$CHK/startup_release_apk.sh" "$T/out-$label" "$T/$label.log" \
-        || { tail -40 "$T/$label.log"; die "$label: bin/release --dry-run failed (log above)"; }
+    if ! env "$@" bash "$CHK/startup_release_apk.sh" "$T/out-$label" "$T/$label.log"; then
+        # 2026-12-19: a loaded red timed out AAPT2 links (":app_links:verifyReleaseResources ...
+        # AAPT2 ... Link timed out, attempting to stop daemon"). That is the box, not the build:
+        # retry once, and only for that message.
+        grep -q 'AAPT2 .* timed out' "$T/$label.log" \
+            || { tail -40 "$T/$label.log"; die "$label: bin/release --dry-run failed (log above)"; }
+        echo "   $label: AAPT2 link timed out (box under load); retrying once"
+        cp "$T/pubspec.lock.orig" "$LOCK"; rm -rf "$T/out-$label"
+        env "$@" bash "$CHK/startup_release_apk.sh" "$T/out-$label" "$T/$label.log" \
+            || { tail -40 "$T/$label.log"; die "$label: bin/release --dry-run failed twice (log above)"; }
+    fi
     check_apk "$label" "$T/out-$label/clarity-$NAME.apk"
 }
 
