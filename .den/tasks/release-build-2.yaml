@@ -1,0 +1,67 @@
+title: "Clarity: bin/release builds 5.8.0 reproducibly on red (one pinned pub host, a lock that compiles)"
+priority: 8
+model: opus
+provider: claude-main
+runaway: {minutes: 240}
+needs: []
+context: [bin/release, budget/pubspec.yaml, budget/pubspec.lock, budget/android/app/build.gradle, budget/android/settings.gradle,
+          .den/project.yaml, .den/setup.sh, .den/checks/flutter_common.sh, .den/checks/check_phone_sync.sh, .den/checks/check_startup.sh,
+          .den/checks/NOTES.md, README.md]
+protected: [.den/tasks/**, .den/project.yaml, .den/setup.sh, .den/checks/check_release_r1.sh, .den/checks/check_self_update.sh,
+            .den/checks/check_startup.sh, .den/checks/check_phone_sync.sh, server/**, docs/store-api.md]
+done_when: bash .den/checks/check_release_build.sh
+do: |
+  THE JOB
+  The managing agent (the-den) could not publish Clarity 5.8.0+424 from main (dd55ca7) on red on 2026-12-19. Both
+  attempts failed (full logs: /tmp/clarity-release.log and /tmp/clarity-release2.log on red):
+  1. Plain `bin/release`, in red's normal environment where pub resolves against pub.dev: `flutter pub get` reported
+     "Changed 211 dependencies!" (local_auth 3.0.4 / local_auth_android 2.4.0). javac then failed:
+     GeneratedPluginRegistrant.java:89 cannot find symbol io.flutter.plugins.localauth.LocalAuthPlugin.
+  2. With PUB_HOSTED_URL=https://pub.flutter-io.cn and `pub get --enforce-lockfile` (the committed lock unchanged):
+     `:local_auth_android:compileReleaseKotlin` failed. The locked older local_auth_android does not compile with the
+     current Android toolchain (raised in 31afb6a for Flutter 3.47.5).
+  Yet a den worker's `bin/release --dry-run` on 2026-12-11 built 5.8.0 fine (task phone-sync, inside den's env from
+  .den/project.yaml). There is also a dirty budget/pubspec.lock from an earlier session, stashed in the main checkout as
+  stash@{0} ("the-den 2026-12-11: dirty budget/pubspec.lock ...", visible from your worktree with
+  `git stash show -p stash@{0}`). It is a pub.dev resolution and may be the lock that does build.
+  Find out what actually differs, then make the release build reproducible:
+  - Commit ONE budget/pubspec.lock that builds a release APK with the current toolchain. Upgrade local_auth /
+    local_auth_android (or what else is needed) deliberately if the old lock cannot compile, and keep other changes
+    to the minimum.
+  - bin/release pins the pub host itself (one host, written down), runs `flutter pub get --enforce-lockfile`, and fails
+    with a named error if the lock would change. A release must not depend on the caller's environment.
+  - Keep version 5.8.0+424 if no app code changes. If the lock change is real, bump it to 5.8.1+425 and say why. Do NOT
+    publish: the managing agent runs bin/release.
+  - Say in your report whether stash@{0} was the lock that built. Do not drop the stash: the managing agent decides.
+
+  THE WHY
+  Brian has 5.8.0 sideloaded on his phone, but the in-app updater still offers 5.7.0, and the next release has to come
+  from a build anyone can repeat. A release that resolves 211 dependencies differently depending on who runs it is how
+  a broken APK ships.
+
+  GUARDRAILS
+  - The APK must still bundle libsqlite3.so for every ABI it ships (clarity-startup), and `flutter test` must still pass.
+  - Do not touch server/, the signing key or release.env beyond what bin/release already does. Run bin/release only with
+    --dry-run. Never write under /srv/www. One Flutter/Gradle build at a time; never `./gradlew --stop`.
+  - NEVER feed a script through a heredoc, not even a short one: write it to a file. Stage files by name.
+
+  PREVIOUS ATTEMPTS (2026-12-19), read first
+  Run 1 committed fb60a08 and 212bb6d on its den/ branch (kept; start from it with `git log --all | grep -e fb60a08 -e
+  212bb6d` or the branch named in `den show clarity/release-build`): bin/release pins pub.flutter-io.cn, cleans
+  budget/build, runs `flutter pub get --enforce-lockfile`, and stops with LOCK_WOULD_CHANGE. The lock is unchanged
+  (local_auth_android 2.2.0), and stash@{0} (local_auth_android 2.3.0) was NOT the lock that built. Nothing proved it:
+  the check ran two or more full release builds back to back, one hit an AAPT2 timeout after 11 minutes, the run was
+  killed at the 1-hour background limit, and the build log sat in a temp dir deleted on exit. Note that the-den's
+  failure with this same lock was compileReleaseKotlin, so a stale budget/build is the leading suspect. Prove or
+  disprove that.
+
+  DONE MEANS
+  - `bash .den/checks/check_release_build.sh` (yours to write; it must fail on today's main) exits 0. Keep it to ONE full
+    build: cheap source checks first (bin/release pins one pub host, uses --enforce-lockfile and names LOCK_WOULD_CHANGE),
+    then one `bin/release --dry-run` with PUB_HOSTED_URL and FLUTTER_STORAGE_BASE_URL unset, with its log written to
+    ~/.local/share/clarity/release-build-check.log (kept, overwritten each run). Then check that pubspec.lock is
+    byte-identical, that the APK holds libsqlite3.so for each ABI, and that aapt2 reports the expected
+    versionName/versionCode. Add it to NOTES.md.
+  - Run long builds with nohup into that log and poll it, so a session limit never kills the build or loses the log.
+  - Report in 3 bullets: the root cause (proved, with the log line), the dependency changes if any (name old -> new),
+    and the APK path.
