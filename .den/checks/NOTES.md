@@ -814,3 +814,23 @@ plus the server-backup check.
   once as `off-box copy wrong or missing`. A hash mismatch, or a name absent from a listing that
   succeeded, is never retried.
 - A retried fetch reuses its temp folder, so rsync skips the files the dropped attempt already got.
+
+# release-build (`check_release_build.sh`, 2026-12-19)
+
+Run: `bash .den/checks/check_release_build.sh` (long: two clean `bin/release --dry-run` builds, ~10-20 min).
+
+- **Root cause of the failed 5.8.0 publish:** pub treats each hosted URL as a different source. The lock names
+  `https://pub.flutter-io.cn`; under any other `PUB_HOSTED_URL` (pub.dev when unset) pub silently re-resolved all
+  211 packages. The compile failures came from the main checkout's stale `budget/build/local_auth_android` Kotlin
+  incremental state (it mixed cn/2.2.0, pub.dev/2.3.0 and pub.dev/2.4.0 sources), not from the committed lock: a
+  clean build of the committed lock (local_auth_android 2.2.0) compiles with Flutter 3.47.5.
+- **bin/release now:** pins `PUB_HOSTED_URL=https://pub.flutter-io.cn` and `FLUTTER_STORAGE_BASE_URL=https://storage.flutter-io.cn`,
+  deletes `budget/build`, runs `flutter pub get --enforce-lockfile`, and stops with `LOCK_WOULD_CHANGE` if the
+  lock would change (after pub get and after the build). Moving to another host means re-locking deliberately.
+- **Check:** dry run with `PUB_HOSTED_URL`/`FLUTTER_STORAGE_BASE_URL` unset, then set to pub.dev /
+  storage.googleapis.com. After each it checks that `pubspec.lock` is byte-identical, that `lib/<abi>/libsqlite3.so` exists for every ABI with
+  libflutter.so (arm64-v8a required), and that aapt2 shows pubspec's versionName/versionCode. Then a lock rewritten
+  to name pub.dev must make bin/release fail with `LOCK_WOULD_CHANGE` and write no APK. Does not source
+  flutter_common.sh (it exports PUB_HOSTED_URL).
+- No dependency or app change, so the version stays 5.8.0+424. stash@{0} (a pub.dev lock, local_auth_android 2.3.0,
+  40 version changes) was not the lock that built on 2026-12-11; that build used the committed cn lock.

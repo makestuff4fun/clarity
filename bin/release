@@ -85,10 +85,30 @@ if [ "$DRY" = 0 ] && [ -f "$OUT/latest.json" ]; then
     [ "$CODE" -gt "$live" ] || die "versionCode $CODE is not newer than the published $live: bump budget/pubspec.yaml"
 fi
 
-# 2. Build, signed by gradle with the key above; then check that key and only it signed it.
+# 2. Packages exactly as budget/pubspec.lock pins them, from ONE pub host whoever runs this.
+# pub treats each hosted URL as a different source: under any other PUB_HOSTED_URL (pub.dev, the
+# default when it is unset) the committed lock does not match, pub silently re-resolves every
+# package (2026-12-19: "Changed 211 dependencies!") and a different app gets built. The lock names
+# https://pub.flutter-io.cn (red reaches it; pub.dev is the same packages), so that is pinned here
+# together with its storage mirror. Changing host means re-locking: see .den/checks/NOTES.md.
+export PUB_HOSTED_URL=https://pub.flutter-io.cn
+export FLUTTER_STORAGE_BASE_URL=https://storage.flutter-io.cn
+LOCK_SHA=$(sha256sum budget/pubspec.lock | cut -c1-64)
+lock_unchanged() {
+    [ "$(sha256sum budget/pubspec.lock | cut -c1-64)" = "$LOCK_SHA" ] \
+        || die "LOCK_WOULD_CHANGE: $1 rewrote budget/pubspec.lock; restore it (git checkout budget/pubspec.lock) and re-lock deliberately"
+}
+# A clean build dir: Gradle/Kotlin incremental state there is keyed on the plugins' pub-cache paths,
+# and state left by builds against other package versions failed :local_auth_android (2026-12-19).
+rm -rf budget/build
+(cd budget && "$FLUTTER" pub get --enforce-lockfile) \
+    || { lock_unchanged "flutter pub get"; die "LOCK_WOULD_CHANGE: flutter pub get --enforce-lockfile refused budget/pubspec.lock (it does not match pubspec.yaml or $PUB_HOSTED_URL)"; }
+lock_unchanged "flutter pub get"
+
+# 3. Build, signed by gradle with the key above; then check that key and only it signed it.
 REL=budget/build/app/outputs/flutter-apk
-rm -rf "$REL"
 (cd budget && "$FLUTTER" build apk --release)
+lock_unchanged "flutter build apk"
 BUILT=$REL/app-release.apk
 [ -f "$BUILT" ] || die "no release APK at $BUILT"
 # Android has no SQLite an app may load, so the APK must carry its own: 5.5.0 shipped without one
@@ -116,7 +136,7 @@ json.dump({"version_code": int(code), "version_name": name, "sha256": sha, "url"
           open(out, "w"), indent=2, ensure_ascii=False)
 PY
 
-# 3. Out: the APK, then latest.json last.
+# 4. Out: the APK, then latest.json last.
 mkdir -p "$OUT"
 cp "$STAGE/$APK" "$OUT/$APK.part" && mv -f "$OUT/$APK.part" "$OUT/$APK"
 cp "$STAGE/latest.json" "$OUT/latest.json.part" && mv -f "$OUT/latest.json.part" "$OUT/latest.json"
