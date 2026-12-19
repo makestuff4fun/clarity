@@ -1,0 +1,43 @@
+title: "clarity .den/checks: old acceptance checks stop failing on facts that later work changed on purpose (exact versions, the sprout icon)"
+priority: 20
+model: sonnet
+provider: claude-main
+runaway: {minutes: 60}
+needs: []
+context: [.den/checks/NOTES.md, .den/checks/check_den_hook.sh, .den/checks/check_favorites.sh, .den/checks/check_pair_app.sh,
+          .den/checks/check_update_progress.sh, .den/checks/check_update_place.sh, .den/checks/check_startup.sh,
+          .den/checks/check_app_icon.sh, .den/checks/app_icon.py, .den/checks/check_purple_icon.sh, budget/pubspec.yaml]
+protected: [.den/tasks/**, .den/project.yaml, .den/setup.sh, server/**, budget/**, docs/store-api.md, bin/**]
+done_when: bash .den/checks/check_checks_tidy.sh
+do: |
+  THE JOB
+  Several of clarity's old acceptance checks now fail, though nothing is broken. Each pinned a fact that a later,
+  deliberate change moved on:
+  - An EXACT version line in pubspec.yaml (`grep -qx 'version: 5.6.0+419'` and similar) in check_den_hook.sh,
+    check_favorites.sh, check_pair_app.sh, check_update_progress.sh, check_update_place.sh and check_startup.sh.
+    pubspec.yaml is at 5.8.0+424 now.
+  - check_app_icon.sh and app_icon.py check the old green sprout launcher icon. purple-icon (fc0808e) replaced it on
+    purpose, and check_purple_icon.sh covers the icon now.
+  Fix them so each still checks what it was written to protect, minus the stale part:
+  - A version line becomes "at least the version that task shipped" (compare version name and build number; build
+    number >= the pinned one). Keep any other assertion as it is.
+  - Retire check_app_icon.sh and app_icon.py: delete them, and note in NOTES.md that purple-icon superseded them and
+    check_purple_icon.sh replaces them. Keep anything in them that still holds (for example "no flutter_launcher_icons
+    section", "adaptive XML points at fg/bg/mono") by moving it into check_purple_icon.sh.
+  - Add `.den/checks/__pycache__/` (and `__pycache__/` generally, if absent) to .gitignore.
+  Run only the cheap source parts of each edited check, never their APK builds: they cost 10+ minutes each.
+
+  THE WHY
+  An acceptance check that fails on purpose-made progress teaches everyone to ignore red checks, and then a real
+  regression goes unseen. The clarity agent flagged these on 2026-11-20 and 2026-12-05. Brian (2026-12-20): "if they
+  have anything pending, do it now."
+
+  GUARDRAILS
+  - Do not weaken any assertion other than the stale version or icon lines. Do not touch budget/, server/ or bin/.
+  - NEVER feed a script through a heredoc: write it to a file. Stage files by name.
+
+  DONE MEANS
+  - `bash .den/checks/check_checks_tidy.sh` (yours to write; it must fail on today's tree) exits 0. It checks: no
+    `grep -qx 'version: ` exact-version line is left in .den/checks/*.sh; check_app_icon.sh and app_icon.py are gone and
+    NOTES.md says why; .gitignore covers __pycache__; and `bash -n` passes on every edited check. Add it to NOTES.md.
+  - Report in 2 bullets: what each check now asserts about the version, and what moved into check_purple_icon.sh.
