@@ -101,6 +101,12 @@ lock_unchanged() {
 # A clean build dir: Gradle/Kotlin incremental state there is keyed on the plugins' pub-cache paths,
 # and state left by builds against other package versions failed :local_auth_android (2026-12-19).
 rm -rf budget/build
+# A fresh, single-use Gradle JVM with Kotlin compiled in it, never a daemon left by an earlier build:
+# a daemon outlives the build that started it and stays in that build's cgroup. On 2026-12-19 the
+# daemon from the-den's failed release (8.4 GB RSS, plus its KotlinCompileDaemon) sat in
+# heavy-clarity-1151397.scope at memory.current 11.0 GB over memory.high 10 GB; every later build
+# reused it, ran throttled, and died with "AAPT2 ... Daemon startup failed".
+export GRADLE_OPTS="${GRADLE_OPTS:-} -Dorg.gradle.daemon=false -Dorg.gradle.project.kotlin.compiler.execution.strategy=in-process"
 (cd budget && "$FLUTTER" pub get --enforce-lockfile) \
     || { lock_unchanged "flutter pub get"; die "LOCK_WOULD_CHANGE: flutter pub get --enforce-lockfile refused budget/pubspec.lock (it does not match pubspec.yaml or $PUB_HOSTED_URL)"; }
 lock_unchanged "flutter pub get"

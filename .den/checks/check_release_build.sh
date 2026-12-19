@@ -42,6 +42,7 @@ hosts=$(sed -n 's/^ *export PUB_HOSTED_URL=\([^ #]*\).*/\1/p' "$REL" | sort -u)
 [ "$(wc -l <<<"$hosts")" = 1 ] && [ -n "$hosts" ] || die "bin/release does not pin exactly one pub host (export PUB_HOSTED_URL=...): '$hosts'"
 grep -q 'pub get --enforce-lockfile' "$REL" || die "bin/release does not run flutter pub get --enforce-lockfile"
 grep -q 'LOCK_WOULD_CHANGE' "$REL" || die "bin/release has no named LOCK_WOULD_CHANGE error"
+grep -q 'org.gradle.daemon=false' "$REL" || die "bin/release may reuse a stale Gradle daemon (no -Dorg.gradle.daemon=false)"
 lockhosts=$(sed -n 's/^ *url: "\(https:[^"]*\)"$/\1/p' "$LOCK" | grep -v '^https://github.com/' | sort -u)
 [ "$lockhosts" = "$hosts" ] || die "budget/pubspec.lock names hosts '$lockhosts', bin/release pins '$hosts'"
 echo "ok source: bin/release pins $hosts, enforces the lock, names LOCK_WOULD_CHANGE; the lock names only $hosts"

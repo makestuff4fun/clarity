@@ -853,6 +853,15 @@ Run: `nohup bash .den/checks/check_release_build.sh > ~/.local/share/clarity/rel
   `memory.events high 31123959`, no progress for 20+ min. Killing only the idle KotlinCompileDaemon (Kotlin
   respawns it on demand; the Gradle daemon was left alone, never `--stop`) dropped reads to ~1 MB/s, and the
   build finished minutes later. If a build here stalls, check that cgroup's `memory.current` first.
+- **Stale daemon, fixed in bin/release (release-build-2, 2026-12-19 08:15):** the acceptance run of the first
+  version of this check failed `:app:convertShrunkResourcesToBinaryRelease` with `AAPT2 ... Daemon #7: Daemon
+  startup failed` after eight `AAPT2 ... Failed to shut down within 30 seconds`. Cause, measured: the Gradle daemon
+  (pid 1152703, 8.4 GB RSS) and its KotlinCompileDaemon outlived the-den's 05:51 `bin/release` and stayed in
+  `heavy-clarity-1151397.scope`, at memory.current 10 996 477 952 over memory.high 10 737 418 240, so every later
+  build that reused that daemon ran permanently throttled. bin/release now exports
+  `GRADLE_OPTS=... -Dorg.gradle.daemon=false -Dorg.gradle.project.kotlin.compiler.execution.strategy=in-process`:
+  each release gets a fresh single-use Gradle JVM (with Kotlin inside it) in the caller's own cgroup, and the
+  check fails if that line goes. Nobody killed the old daemon; it is harmless once nothing connects to it.
 - No dependency or app change, so the version stays 5.8.0+424. stash@{0} (a pub.dev lock, local_auth_android 2.3.0,
   209 url lines moved to pub.dev) was NOT the lock that built on 2026-12-11; that build used the committed cn lock.
   The stash is left for the managing agent. Before publishing from the main checkout, `bin/release` itself now
