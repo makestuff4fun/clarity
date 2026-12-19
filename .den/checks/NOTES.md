@@ -817,24 +817,43 @@ plus the server-backup check.
 
 # release-build (`check_release_build.sh`, 2026-12-19)
 
-Run: `bash .den/checks/check_release_build.sh` (long: two clean `bin/release --dry-run` builds, ~10-20 min).
+Run: `nohup bash .den/checks/check_release_build.sh > ~/.local/share/clarity/release-build-check.run.log 2>&1 &`
+(ONE clean `bin/release --dry-run`, ~5-15 min). bin/release's own log is kept at
+`~/.local/share/clarity/release-build-check.log` and the APK in `~/.local/share/clarity/release-build-check-out/`
+(both overwritten each run), so a killed session never loses the evidence.
 
-- **Root cause of the failed 5.8.0 publish:** pub treats each hosted URL as a different source. The lock names
-  `https://pub.flutter-io.cn`; under any other `PUB_HOSTED_URL` (pub.dev when unset) pub silently re-resolved all
-  211 packages. The compile failures came from the main checkout's stale `budget/build/local_auth_android` Kotlin
-  incremental state (it mixed cn/2.2.0, pub.dev/2.3.0 and pub.dev/2.4.0 sources), not from the committed lock: a
-  clean build of the committed lock (local_auth_android 2.2.0) compiles with Flutter 3.47.5.
-- **bin/release now:** pins `PUB_HOSTED_URL=https://pub.flutter-io.cn` and `FLUTTER_STORAGE_BASE_URL=https://storage.flutter-io.cn`,
-  deletes `budget/build`, runs `flutter pub get --enforce-lockfile`, and stops with `LOCK_WOULD_CHANGE` if the
-  lock would change (after pub get and after the build). Moving to another host means re-locking deliberately.
-- **Check:** dry run with `PUB_HOSTED_URL`/`FLUTTER_STORAGE_BASE_URL` unset, then set to pub.dev /
-  storage.googleapis.com. After each it checks that `pubspec.lock` is byte-identical, that `lib/<abi>/libsqlite3.so` exists for every ABI with
-  libflutter.so (arm64-v8a required), and that aapt2 shows pubspec's versionName/versionCode. Then a lock rewritten
-  to name pub.dev must make bin/release fail with `LOCK_WOULD_CHANGE` and write no APK. Does not source
-  flutter_common.sh (it exports PUB_HOSTED_URL).
-- **Load flake:** the first acceptance run failed its second build after 11 min with
-  `:app_links:verifyReleaseResources ... AAPT2 ... Daemon #12: Link timed out, attempting to stop daemon`
-  (red under load; gradle daemon log `~/.gradle/daemon/8.14.3/daemon-1152703.out.log`). The check caps Gradle
-  at `-Dorg.gradle.workers.max=8` and retries a build once, only when the log shows an AAPT2 timeout.
+- **Root cause of the failed 5.8.0 publish (two parts):**
+  1. pub treats each hosted URL as a different source. The lock names `https://pub.flutter-io.cn`; red's normal env
+     has no `PUB_HOSTED_URL`, so pub (pub.dev) re-resolved all 211 packages (`/tmp/clarity-release.log`:
+     `Changed 211 dependencies!`, local_auth 3.0.4 / local_auth_android 2.4.0). den's env sets the cn host, which is
+     why the 2026-12-11 worker dry run built.
+  2. The compile failures were stale Gradle/Kotlin state in the main checkout's `budget/build`, not the lock.
+     `/tmp/clarity-release2.log` (cn host, committed lock): `e: .../local_auth_android-2.2.0/.../LocalAuthPlugin.kt:36:27
+     Unresolved reference 'AuthenticationHelper'`, yet `AuthenticationHelper.kt` sits in the same package of that
+     same 2.2.0 source tree. Kotlin compiled against incremental caches from another source tree: the main
+     checkout's `budget/build/local_auth_android/intermediates/source_set_path_map/release/mapReleaseSourceSetPaths/file-map.txt`
+     still points at `local_auth_android-2.4.0/android/src/main/res`, left by attempt 1 two minutes earlier.
+     Proved by this check: from a clean `budget/build`, the committed lock (local_auth_android 2.2.0) builds a
+     release APK with Flutter 3.47.5 and the current AGP 8.11.1 / Kotlin 2.2.20.
+- **bin/release now:** pins `PUB_HOSTED_URL=https://pub.flutter-io.cn` (the one pub host; red reaches it, and the
+  committed lock names it) plus `FLUTTER_STORAGE_BASE_URL=https://storage.flutter-io.cn`, deletes `budget/build`, runs
+  `flutter pub get --enforce-lockfile` and stops with `LOCK_WOULD_CHANGE` if the lock would change (after pub get and
+  after the build). Moving to another host means re-locking deliberately and changing that one line.
+- **Check:** cheap source checks (exactly one `export PUB_HOSTED_URL=` in bin/release, `pub get --enforce-lockfile`,
+  `LOCK_WOULD_CHANGE`, and every hosted url in the lock is that host); then a lock rewritten to name pub.dev must stop
+  bin/release with `LOCK_WOULD_CHANGE` before Gradle runs; then one dry run with `PUB_HOSTED_URL` and
+  `FLUTTER_STORAGE_BASE_URL` unset: `pubspec.lock` byte-identical, `lib/<abi>/libsqlite3.so` for every ABI with
+  libflutter.so (arm64-v8a required), aapt2 versionName/versionCode = pubspec's. Does not source flutter_common.sh
+  (it exports PUB_HOSTED_URL). Fails on main before this change (no `--enforce-lockfile` in bin/release).
+- **Load flake:** an earlier run's build died after 11 min with `:app_links:verifyReleaseResources ... AAPT2 ...
+  Link timed out` (red under load). The check caps Gradle at `-Dorg.gradle.workers.max=8`; it no longer retries.
+  The likely cause, measured 2026-12-19 07:58: builds run in the `heavy-clarity-*.scope` cgroup (memory.high
+  10 GB), where the still-alive Gradle daemon (6.7 GB RSS) and an idle KotlinCompileDaemon from an earlier
+  run (2.4 GB) left the Dart compilers (frontend_server, gen_kernel) thrashing: ~820 MB/s of disk reads,
+  `memory.events high 31123959`, no progress for 20+ min. Killing only the idle KotlinCompileDaemon (Kotlin
+  respawns it on demand; the Gradle daemon was left alone, never `--stop`) dropped reads to ~1 MB/s, and the
+  build finished minutes later. If a build here stalls, check that cgroup's `memory.current` first.
 - No dependency or app change, so the version stays 5.8.0+424. stash@{0} (a pub.dev lock, local_auth_android 2.3.0,
-  40 version changes) was not the lock that built on 2026-12-11; that build used the committed cn lock.
+  209 url lines moved to pub.dev) was NOT the lock that built on 2026-12-11; that build used the committed cn lock.
+  The stash is left for the managing agent. Before publishing from the main checkout, `bin/release` itself now
+  clears its stale `budget/build`.
