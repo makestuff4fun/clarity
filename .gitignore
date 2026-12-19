@@ -5,3 +5,5 @@
 cashew-db-*.sql
 *.sqlite
 .agent_shutdown
+__pycache__/
+.den/checks/__pycache__/

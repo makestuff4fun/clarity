@@ -17,7 +17,7 @@ source "$(dirname "$0")/flutter_common.sh"
 BASE=1c00192   # Clarity 5.7.0+421
 
 # 1. cheap source checks
-grep -qx 'version: 5.7.1+422' "$B/pubspec.yaml" || die "pubspec.yaml version is not 5.7.1+422"
+version_at_least 5.7.1+422   # at least what this task shipped
 U="$B/lib/struct/update"
 for f in updateDownload.dart updateProgressBlock.dart; do [ -f "$U/$f" ] || die "no $U/$f"; done
 git -C "$ROOT" diff --quiet $BASE -- budget/lib/struct/update/updateChecker.dart \
@@ -52,7 +52,7 @@ sed -e "s|^source \"\$(dirname \"\$0\")/flutter_common.sh\"|source \"$CHK/flutte
     -e "s|-- budget/lib/pages budget/lib/widgets |-- budget/lib/pages budget/lib/widgets ':(exclude)budget/lib/pages/settingsPage.dart' |" \
     "$CHK/check_favorites.sh" >"$P/check_favorites.sh"
 grep -q "':(exclude)budget/lib/pages/settingsPage.dart'" "$P/check_favorites.sh" || die "favorites copy: the screens substitution missed"
-grep -q "version: 5.7.1+422" "$P/check_favorites.sh" && grep -q "clarity-5.7.1.apk" "$P/check_favorites.sh" \
+grep -q "version_at_least 5.7.1+422" "$P/check_favorites.sh" && grep -q "clarity-5.7.1.apk" "$P/check_favorites.sh" \
     || die "favorites copy: a version substitution missed"
 grep -q "source \"$CHK/flutter_common.sh\"" "$P/check_favorites.sh" || die "favorites copy: the source substitution missed"
 grep -v '^\s*#' "$P/check_favorites.sh" | grep -q '5\.7\.0+421\|clarity-5\.7\.0\.apk' && die "favorites copy still pins 5.7.0"

@@ -70,3 +70,14 @@ if bad or len(ok) < want or len(vis) == 0:
     sys.exit(f"FAIL: {name} needs {want} passing tests from .den/checks/dart (got {len(ok)} of {len(vis)}, flutter rc {rc})")
 PY
 }
+
+# version_at_least NAME+CODE: pubspec.yaml's version is at least what a task shipped. Both halves
+# are compared: the version name (dotted numbers) and the build number must each be >= the pinned one.
+version_at_least() {
+    local want=$1 have
+    have=$(sed -n 's/^version: *\([^ #]*\).*/\1/p' "$B/pubspec.yaml" | head -1)
+    [ -n "$have" ] || die "pubspec.yaml has no version line"
+    [ "${have#*+}" -ge "${want#*+}" ] 2>/dev/null || die "pubspec.yaml build number ${have#*+} is below $want"
+    [ "$(printf '%s\n%s\n' "${want%%+*}" "${have%%+*}" | sort -V | head -1)" = "${want%%+*}" ] \
+        || die "pubspec.yaml version name ${have%%+*} is below $want"
+}

@@ -51,7 +51,7 @@ grep -q "@pragma('vm:entry-point')" "$B/lib/main.dart" && grep -q 'void denHookM
 grep -q '"denHookMain"' "$K/DenHookEngine.kt" || die "DenHookEngine does not start denHookMain"
 grep -q 'TIMEOUT_MS = 10_000L' "$K/DenHookEngine.kt" || die "DenHookEngine does not give up after 10 s"
 grep -q 'DenHookEngine.attachUi' "$A/main/kotlin/com/clarity/finance/MainActivity.kt" || die "MainActivity does not hand its engine to the hook"
-grep -qx 'version: 5.6.0+419' "$B/pubspec.yaml" || die "pubspec.yaml version is not 5.6.0+419"
+version_at_least 5.6.0+419   # at least what this task shipped
 grep -q 'content://com.clarity.finance.den' "$ROOT/README.md" || die "README.md does not describe the hook"
 echo "source checks: ok"
 

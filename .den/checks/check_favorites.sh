@@ -21,7 +21,7 @@ for m in favorites favorite_save favorite_remove suggestions suggestion_dismiss;
     grep -q "case \"$m\":" "$D" || die "denHook.dart does not dispatch $m"
 done
 grep -qx 'const int kDenHookApi = 2;' "$D" || die "hello does not answer api 2"
-grep -qx 'version: 5.7.0+421' "$B/pubspec.yaml" || die "pubspec.yaml version is not 5.7.0+421"
+version_at_least 5.7.0+421   # at least what this task shipped
 grep -qx 'int schemaVersionGlobal = 48;' "$B/lib/database/tables.dart" || die "the drift schema version changed"
 git -C "$ROOT" diff --quiet b5917ba -- budget/lib/database || die "budget/lib/database changed since 5.6.0: a 5.6.0 restore is no longer proven"
 git -C "$ROOT" diff --quiet b5917ba -- budget/lib/pages budget/lib/widgets || die "Clarity's own screens changed (this task adds nothing visible)"

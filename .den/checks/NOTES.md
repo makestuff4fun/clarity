@@ -545,8 +545,8 @@ unreleased. Run: `bash .den/checks/check_purple_icon.sh` (builds a debug APK).
 
 ## Retired by this change
 
-`check_app_icon.sh` / `app_icon.py` pin the OLD sprout icon's bytes from hanquest-images and now FAIL
-by design. They are protected, so this task left them; the managing agent should retire them.
+`check_app_icon.sh` / `app_icon.py` (the old sprout icon) were DELETED (2026-12-20, checks-tidy): purple-icon superseded them and `check_purple_icon.sh` replaces them; the manifest icon refs, no flutter_launcher_icons section, no `<inset>`, no stale foreground PNG moved into it. They used to FAIL
+by design until then.
 
 # store-core (`check_store_core.sh`)
 
@@ -866,3 +866,11 @@ Run: `nohup bash .den/checks/check_release_build.sh > ~/.local/share/clarity/rel
   209 url lines moved to pub.dev) was NOT the lock that built on 2026-12-11; that build used the committed cn lock.
   The stash is left for the managing agent. Before publishing from the main checkout, `bin/release` itself now
   clears its stale `budget/build`.
+
+# checks-tidy (`check_checks_tidy.sh`)
+
+2026-12-20. Old checks pinned facts that later, deliberate changes moved. Version lines are now
+`version_at_least NAME+CODE` (flutter_common.sh): version name (sort -V) and build number must both be >= the
+pinned ones. `check_app_icon.sh` / `app_icon.py` were deleted (purple-icon superseded them); their still-true
+assertions live in `check_purple_icon.sh`. `__pycache__/` is gitignored.
+Run: `bash .den/checks/check_checks_tidy.sh` (source-only, no builds).

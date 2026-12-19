@@ -30,7 +30,7 @@ grep -q 'await redeemProvisionLink(link);' "$PR" || die "the link route does not
 grep -q 'parseProvisionLink(uri)' "$B/lib/struct/clarityPairInput.dart" || die "typed/scanned links bypass parseProvisionLink"
 grep -nE '(print|log|debugPrint)\(.*\b(code|token|raw|text)\b' "$P" "$B/lib/struct/clarityPairInput.dart" \
     "$B/lib/widgets/clarityPairForm.dart" && die "the pairing code or token is logged"
-grep -qx 'version: 5.6.0+420' "$B/pubspec.yaml" || die "pubspec.yaml version is not 5.6.0+420"
+version_at_least 5.6.0+420   # at least what this task shipped
 echo "source checks: ok"
 
 # 2. the Dart side

@@ -25,7 +25,7 @@ grep -q 'onError: handleStartupZoneError' "$MAIN" || die "main.dart: captureLogs
 grep -q 'StartupStep("database"' "$MAIN" || die "main.dart: the database is not a startup step"
 grep -q "__android_log_write" "$B/lib/struct/logcat_ffi.dart" || die "no logcat route (liblog __android_log_write)"
 grep -q 'NO_SQLITE_IN_APK' "$ROOT/bin/release" || die "bin/release does not refuse an APK without libsqlite3.so"
-grep -qx 'version: 5.5.1+418' "$B/pubspec.yaml" || die "pubspec.yaml version is not 5.5.1+418"
+version_at_least 5.5.1+418   # at least what this task shipped
 echo "source checks: ok"
 
 # 2. the release APK carries SQLite

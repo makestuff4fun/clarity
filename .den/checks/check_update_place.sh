@@ -19,7 +19,7 @@ A="$B/lib/pages/aboutPage.dart"
 U="$B/lib/struct/update"
 
 # 1. cheap source checks
-grep -qx 'version: 5.7.1+422' "$B/pubspec.yaml" || die "pubspec.yaml version is not 5.7.1+422 (do not bump)"
+version_at_least 5.7.1+422   # at least what this task shipped
 git -C "$ROOT" diff --quiet $BASE -- budget/lib/struct/update/updateChecker.dart budget/lib/struct/update/updateDownload.dart \
     budget/lib/struct/update/updateProgressBlock.dart budget/android server budget/pubspec.yaml budget/pubspec.lock bin \
     || die "the feed, verification, download, block, install channel, signing, server/ or bin/ changed"
