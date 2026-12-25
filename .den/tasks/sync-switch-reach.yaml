@@ -1,0 +1,46 @@
+title: "Clarity 5.8.1: the \"Sync with red\" switch (and red backups) reachable from Settings > Backups, where Brian looks"
+priority: 5
+model: opus
+provider: claude-main
+runaway: {minutes: 150}
+needs: []
+context: [budget/lib/pages/settingsPage.dart, budget/lib/widgets/accountAndBackup.dart, budget/lib/pages/accountsPage.dart,
+          budget/lib/struct/backend/claritySyncBackend.dart, budget/lib/struct/claritySync.dart, budget/pubspec.yaml,
+          .den/checks/check_phone_sync.sh, .den/checks/flutter_common.sh, .den/checks/NOTES.md, bin/release]
+protected: [.den/tasks/**, .den/project.yaml, .den/setup.sh, .den/checks/check_release_r1.sh, .den/checks/check_self_update.sh,
+            .den/checks/check_startup.sh, .den/checks/check_phone_sync.sh, .den/checks/check_release_build.sh, server/**, docs/store-api.md]
+done_when: bash .den/checks/check_sync_switch_reach.sh
+do: |
+  THE JOB
+  Clarity 5.8.0 has a "Sync with red" switch (budget/lib/widgets/accountAndBackup.dart, BackupManagement, key
+  claritySyncWithRed). It only appears in the backups sheet that `chooseBackup(context, isManaging: true)` opens, and that
+  sheet only opens from AccountsPage. Since commit 8bd1e25 ("Remove Feedback and Login entry points from the UI"),
+  nothing in the normal UI opens AccountsPage: AccountLoginButton is used nowhere. The only path left is buried in the
+  About page's erase-cloud-data popup. On 2026-12-26 Brian looked in Settings > Backups, which holds only "Export Clarity
+  Data File" and "Import Clarity Data File", and could not find the switch.
+  Fix:
+  1. In Settings, under the Backups header (settingsPage.dart, about line 590), add the "Sync with red" switch itself:
+     the same behaviour, state and description as the one in BackupManagement (reuse it; do not fork the logic). Hide it
+     only where BackupManagement hides it (syncBackend is not ClaritySyncBackend). When the phone is not paired, show it
+     disabled with "Pair with red first" and a tap that opens the pairing screen.
+  2. In the same section, add one row "Backups on red" that opens AccountsPage (or the managing backups sheet directly),
+     so automatic backups and restore are reachable again.
+  3. Version 5.8.1+425 in budget/pubspec.yaml. Do NOT publish; the managing agent runs bin/release.
+
+  THE WHY
+  Brian, 2026-12-26: "there is no option under backups." He is waiting to test syncing his phone with the money store on
+  red, and red has already granted his phone the sync permission. The switch has to be where he looks.
+
+  GUARDRAILS
+  - The switch stays OFF by default. Do not change sync behaviour, server/ or the lock file (bin/release enforces it).
+  - The release APK must still bundle libsqlite3.so. One Flutter/Gradle build at a time. Run long builds with nohup into
+    a kept log, so a session limit cannot kill them.
+  - NEVER feed a script through a heredoc: write it to a file. Stage files by name.
+
+  DONE MEANS
+  - `bash .den/checks/check_sync_switch_reach.sh` (yours to write; it must fail on today's tree) exits 0. It runs a flutter
+    widget test that pumps the Settings page with a paired ClaritySyncBackend and finds the claritySyncWithRed switch
+    and a "Backups on red" row under the Backups header; checks that toggling the switch calls the same turn-on path as
+    BackupManagement; covers the unpaired state; checks the version 5.8.1+425; and runs the existing phone-sync Dart tests
+    (not the full APK build). Add it to NOTES.md.
+  - Report in 2 bullets: where exactly the switch and row now sit, and whether bin/release --dry-run was run (optional).
