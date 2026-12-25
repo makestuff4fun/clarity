@@ -874,3 +874,16 @@ Run: `nohup bash .den/checks/check_release_build.sh > ~/.local/share/clarity/rel
 pinned ones. `check_app_icon.sh` / `app_icon.py` were deleted (purple-icon superseded them); their still-true
 assertions live in `check_purple_icon.sh`. `__pycache__/` is gitignored.
 Run: `bash .den/checks/check_checks_tidy.sh` (source-only, no builds).
+
+# clarity-sync-switch-reach (`check_sync_switch_reach.sh`, 2026-12-26)
+
+Brian: "there is no option under backups." The "Sync with red" switch (key `claritySyncWithRed`) only lived in
+BackupManagement (the managing backups sheet), reachable only from AccountsPage, which nothing opened since 8bd1e25.
+Now `ClaritySyncSwitch` (accountAndBackup.dart) is the one switch, used by BackupManagement and by
+`SettingsBackupsSection`, which Settings renders under the "Backups" header: Export, Import, then "Sync with red",
+then "Backups on red" (opens `chooseBackup(context, isManaging: true)`: automatic backups, restore). Both rows are
+hidden unless syncBackend is ClaritySyncBackend. Unpaired: the switch shows disabled with "Pair with red first"
+and a tap opens ClarityPairPage. Behaviour unchanged: off by default, turnOnClaritySync / setClaritySyncEnabled.
+Version 5.8.1+425. Not published. check_phone_sync.sh still pins exactly 5.8.0 (protected): it fails on 5.8.1 by
+design of that pin; this check runs its Dart tests (routing + e2e) without the APK build.
+Run: `bash .den/checks/check_sync_switch_reach.sh`.

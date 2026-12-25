@@ -685,6 +685,97 @@ Future<List<SyncFile>?> getBackupFiles({bool allowRetry = true}) async {
   return null;
 }
 
+/// The "Sync with red" switch. One widget for both places it shows: Settings > Backups and
+/// the managing backups sheet (BackupManagement). Hidden unless red is the sync backend.
+/// Not paired yet: shown disabled with "Pair with red first"; a tap opens the pairing screen.
+class ClaritySyncSwitch extends StatelessWidget {
+  const ClaritySyncSwitch({
+    this.enableBorderRadius = false,
+    this.onPair = openClarityPairPage,
+  }) : super(key: const ValueKey("claritySyncWithRed"));
+
+  final bool enableBorderRadius;
+  final Future<void> Function(BuildContext context) onPair;
+
+  static Future<void> onSwitched(bool value) async {
+    if (value) {
+      await turnOnClaritySync();
+    } else {
+      await setClaritySyncEnabled(false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (syncBackend is! ClaritySyncBackend) return SizedBox.shrink();
+    final IconData icon = appStateSettings["outlinedIcons"] == true
+        ? Icons.cloud_sync_outlined
+        : Icons.cloud_sync_rounded;
+    if (!clarityPaired) {
+      return SettingsContainer(
+        enableBorderRadius: enableBorderRadius,
+        onTap: () => onPair(context),
+        title: "Sync with red",
+        description: "Pair with red first",
+        afterWidget: Padding(
+          padding: const EdgeInsetsDirectional.only(start: 5),
+          child: Switch(
+            key: const ValueKey("claritySyncWithRedDisabled"),
+            value: false,
+            onChanged: null,
+            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          ),
+        ),
+        icon: icon,
+      );
+    }
+    return SettingsContainerSwitch(
+      enableBorderRadius: enableBorderRadius,
+      onSwitched: onSwitched,
+      initialValue: claritySyncEnabled,
+      title: "Sync with red",
+      description: "Keeps this phone and the records on red the same, both ways",
+      icon: icon,
+    );
+  }
+}
+
+/// Settings > Backups: the file export/import, then (red as the backend) the
+/// "Sync with red" switch and "Backups on red", the managing backups sheet.
+class SettingsBackupsSection extends StatelessWidget {
+  const SettingsBackupsSection({super.key, required this.header, required this.children});
+
+  final Widget header;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    final bool red = syncBackend is ClaritySyncBackend;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        header,
+        ...children,
+        if (red) ClaritySyncSwitch(),
+        if (red)
+          SettingsContainer(
+            key: const ValueKey("clarityBackupsOnRed"),
+            title: "Backups on red",
+            description: clarityPaired
+                ? "Automatic backups, and restoring one"
+                : "Pair with red first",
+            icon: appStateSettings["outlinedIcons"] == true
+                ? Icons.cloud_outlined
+                : Icons.cloud_rounded,
+            onTap: () => clarityPaired
+                ? chooseBackup(context, isManaging: true)
+                : openClarityPairPage(context),
+          ),
+      ],
+    );
+  }
+}
+
 class BackupManagement extends StatefulWidget {
   const BackupManagement({
     Key? key,
@@ -802,28 +893,8 @@ class _BackupManagementState extends State<BackupManagement> {
                       : Icons.cloud_done_rounded,
                 )
               : SizedBox.shrink(),
-          widget.isManaging &&
-                  widget.isClientSync == false &&
-                  syncBackend is ClaritySyncBackend
-              ? SettingsContainerSwitch(
-                  key: ValueKey("claritySyncWithRed"),
-                  enableBorderRadius: true,
-                  onSwitched: (value) async {
-                    if (value) {
-                      await turnOnClaritySync();
-                    } else {
-                      await setClaritySyncEnabled(false);
-                    }
-                  },
-                  initialValue: claritySyncEnabled,
-                  title: "Sync with red",
-                  description: clarityPaired
-                      ? "Keeps this phone and the records on red the same, both ways"
-                      : "Pair with red first (clarity://provision link)",
-                  icon: appStateSettings["outlinedIcons"]
-                      ? Icons.cloud_sync_outlined
-                      : Icons.cloud_sync_rounded,
-                )
+          widget.isManaging && widget.isClientSync == false
+              ? ClaritySyncSwitch(enableBorderRadius: true)
               : SizedBox.shrink(),
           widget.isClientSync
               ? SettingsContainerSwitch(

@@ -29,6 +29,7 @@ import 'package:budget/pages/editWalletsPage.dart';
 import 'package:budget/pages/notificationsPage.dart';
 import 'package:budget/pages/subscriptionsPage.dart';
 import 'package:budget/widgets/importDB.dart';
+import 'package:budget/widgets/accountAndBackup.dart';
 import 'package:budget/widgets/navigationFramework.dart';
 import 'package:budget/widgets/notificationsSettings.dart';
 import 'package:budget/widgets/openBottomSheet.dart';
@@ -587,11 +588,10 @@ class SettingsPageContent extends StatelessWidget {
 
         ImportCSV(),
 
-        SettingsHeader(title: "backups".tr()),
-
-        ExportDB(),
-
-        ImportDB(),
+        SettingsBackupsSection(
+          header: SettingsHeader(title: "backups".tr()),
+          children: [ExportDB(), ImportDB()],
+        ),
       ],
     );
   }
